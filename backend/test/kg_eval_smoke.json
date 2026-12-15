@@ -1,0 +1,70 @@
+{
+  "model": "deepseek-flash",
+  "results": [
+    {
+      "category": "文物属性",
+      "question": "图谱中，文物「康熙釉上彩刻花蝴蝶龙纹碗」是什么年代的？",
+      "expected": {
+        "年代": "清朝"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)\nWHERE r.name = '康熙釉上彩刻花蝴蝶龙纹碗'\nRETURN r.name, r.dynasty\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "r.name": "康熙釉上彩刻花蝴蝶龙纹碗",
+          "r.dynasty": "清朝"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「康熙釉上彩刻花蝴蝶龙纹碗」的年代为**清朝**。名称中的“康熙”对应清康熙时期，但知识图谱中直接记录的朝代属性是“清朝”。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "馆藏关系",
+      "question": "图谱中，文物「佛陀生平彩绘幡旗残片」收藏在哪家博物馆？",
+      "expected": {
+        "博物馆": "大英博物馆"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '佛陀生平彩绘幡旗残片'\nRETURN r.name, m.museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "r.name": "佛陀生平彩绘幡旗残片",
+          "m.museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「佛陀生平彩绘幡旗残片」收藏于**大英博物馆**。知识图谱中显示该文物与大英博物馆之间存在收藏关系。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "组合查询",
+      "question": "馆藏于「大英博物馆」的「纸本设色十开花卉人物走兽册」是什么年代、属于什么类别？",
+      "expected": {
+        "年代": "清朝",
+        "类别": "册页 | 绘画"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '纸本设色十开花卉人物走兽册'\n  AND (toLower(m.museum_name) CONTAINS toLower('大英博物馆')\n       OR toLower(m.museum_name) CONTAINS toLower('British Museum')\n       OR toLower(m.museum_name) CONTAINS toLower('大英'))\nRETURN r.name AS relic_name, r.dynasty AS dynasty, r.type AS type, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "纸本设色十开花卉人物走兽册",
+          "dynasty": "清朝",
+          "type": "册页 | 绘画",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n「纸本设色十开花卉人物走兽册」的年代为**清朝**，类别属于**册页、绘画**，现馆藏于**大英博物馆**。",
+      "response_error": null,
+      "answer_correct": true
+    }
+  ],
+  "summary": {
+    "total": 3,
+    "cypher_executed": 3,
+    "answer_correct": 3
+  }
+}

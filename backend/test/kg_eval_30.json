@@ -1,0 +1,619 @@
+{
+  "model": "deepseek-flash",
+  "results": [
+    {
+      "category": "文物属性",
+      "question": "图谱中，文物「康熙釉上彩刻花蝴蝶龙纹碗」是什么年代的？",
+      "expected": {
+        "年代": "清朝"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic) WHERE r.name = '康熙釉上彩刻花蝴蝶龙纹碗' RETURN r.name, r.dynasty LIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "r.name": "康熙釉上彩刻花蝴蝶龙纹碗",
+          "r.dynasty": "清朝"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n根据知识图谱，文物「康熙釉上彩刻花蝴蝶龙纹碗」的年代为**清朝**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "文物属性",
+      "question": "图谱中，文物「佛陀生平彩绘幡旗残片」是什么年代的？",
+      "expected": {
+        "年代": "唐代"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)\nWHERE r.name = '佛陀生平彩绘幡旗残片'\nRETURN r.name, r.dynasty\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "r.name": "佛陀生平彩绘幡旗残片",
+          "r.dynasty": "唐代"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「佛陀生平彩绘幡旗残片」的年代为唐代。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "文物属性",
+      "question": "图谱中，文物「纸本设色十开花卉人物走兽册」是什么年代的？",
+      "expected": {
+        "年代": "清朝"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)\nWHERE r.name = '纸本设色十开花卉人物走兽册'\nRETURN r.name AS relic_name, r.dynasty AS dynasty\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "纸本设色十开花卉人物走兽册",
+          "dynasty": "清朝"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「纸本设色十开花卉人物走兽册」的年代为**清朝**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "文物属性",
+      "question": "图谱中，文物「硬币」是什么年代的？",
+      "expected": {
+        "年代": "新朝"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)\nWHERE r.name = '硬币'\nRETURN r.name, r.dynasty\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "r.name": "硬币",
+          "r.dynasty": "新朝"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n根据知识图谱，文物「硬币」的年代（朝代）为**新朝**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "文物属性",
+      "question": "图谱中，文物「白釉亚光石碗底半釉标记」是什么年代的？",
+      "expected": {
+        "年代": "辽代"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic) WHERE r.name = '白釉亚光石碗底半釉标记' RETURN r.name, r.dynasty LIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "r.name": "白釉亚光石碗底半釉标记",
+          "r.dynasty": "辽代"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n根据知识图谱记录，文物「白釉亚光石碗底半釉标记」的年代为**辽代**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "文物属性",
+      "question": "图谱中，文物「户部官票五十两银票」是什么年代的？",
+      "expected": {
+        "年代": "清朝 | 咸丰"
+      },
+      "cypher": "MATCH (r:CulturalRelic)\nWHERE r.name = '户部官票五十两银票'\nRETURN r.name AS relic_name, r.dynasty AS dynasty\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "户部官票五十两银票",
+          "dynasty": "清朝 | 咸丰"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「户部官票五十两银票」的年代为**清朝咸丰年间**（清代咸丰时期）。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "文物属性",
+      "question": "图谱中，文物「山水行旅图册页」是什么年代的？",
+      "expected": {
+        "年代": "明朝"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)\nWHERE r.name = '山水行旅图册页'\nRETURN r.name AS relic_name, r.dynasty AS dynasty\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "山水行旅图册页",
+          "dynasty": "明朝"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n根据知识图谱中的信息，文物「山水行旅图册页」的年代为**明朝**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "文物属性",
+      "question": "图谱中，文物「黄地绿黑彩双龙戏珠纹寿字内壁青花伪托乾隆款小瓷碗」是什么年代的？",
+      "expected": {
+        "年代": "清朝"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)\nWHERE r.name = '黄地绿黑彩双龙戏珠纹寿字内壁青花伪托乾隆款小瓷碗'\nRETURN r.name AS relic_name, r.dynasty AS dynasty\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "黄地绿黑彩双龙戏珠纹寿字内壁青花伪托乾隆款小瓷碗",
+          "dynasty": "清朝"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「黄地绿黑彩双龙戏珠纹寿字内壁青花伪托乾隆款小瓷碗」的年代为**清朝**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "文物属性",
+      "question": "图谱中，文物「官服图册」是什么年代的？",
+      "expected": {
+        "年代": "清朝"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)\nWHERE r.name = '官服图册'\nRETURN r.name, r.dynasty\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "r.name": "官服图册",
+          "r.dynasty": "清朝"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「官服图册」的年代是**清朝**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "文物属性",
+      "question": "图谱中，文物「雕革鳞片甲」是什么年代的？",
+      "expected": {
+        "年代": "唐代"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)\nWHERE r.name = '雕革鳞片甲'\nRETURN r.name, r.dynasty\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "r.name": "雕革鳞片甲",
+          "r.dynasty": "唐代"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n根据知识图谱信息，文物「雕革鳞片甲」的年代为**唐代**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "馆藏关系",
+      "question": "图谱中，文物「八开山水设色纸本册页」收藏在哪家博物馆？",
+      "expected": {
+        "博物馆": "大英博物馆"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '八开山水设色纸本册页'\nRETURN r.name AS relic_name, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "八开山水设色纸本册页",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「八开山水设色纸本册页」收藏于**大英博物馆**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "馆藏关系",
+      "question": "图谱中，文物「光绪兴国州铜元票五百文升龙山水波浪纹朱印票」收藏在哪家博物馆？",
+      "expected": {
+        "博物馆": "大英博物馆"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '光绪兴国州铜元票五百文升龙山水波浪纹朱印票'\nRETURN r.name AS relic_name, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "光绪兴国州铜元票五百文升龙山水波浪纹朱印票",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「光绪兴国州铜元票五百文升龙山水波浪纹朱印票」收藏于**大英博物馆**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "馆藏关系",
+      "question": "图谱中，文物「宣和通宝铁钱」收藏在哪家博物馆？",
+      "expected": {
+        "博物馆": "大英博物馆"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '宣和通宝铁钱'\nRETURN r.name AS relic_name, m.museum_name AS museum_name, m.location AS museum_location, m.description AS museum_description\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "宣和通宝铁钱",
+          "museum_name": "大英博物馆",
+          "museum_location": null,
+          "museum_description": null
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「宣和通宝铁钱」收藏于**大英博物馆**。知识图谱中未提供该博物馆的具体所在地及详细介绍信息。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "馆藏关系",
+      "question": "图谱中，文物「男子相马图绢本设色册页」收藏在哪家博物馆？",
+      "expected": {
+        "博物馆": "大英博物馆"
+      },
+      "cypher": "MATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '男子相马图绢本设色册页'\nRETURN r.name AS relic_name, m.museum_name AS museum_name, m.description AS museum_description, m.location AS museum_location, m.established_year AS museum_established_year\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "男子相马图绢本设色册页",
+          "museum_name": "大英博物馆",
+          "museum_description": null,
+          "museum_location": null,
+          "museum_established_year": null
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「男子相马图绢本设色册页」收藏于大英博物馆。知识图谱中未提供该博物馆的简介、所在地及建馆年份等进一步信息。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "馆藏关系",
+      "question": "图谱中，文物「白釉暗花佛教徽记内款瓷碗」收藏在哪家博物馆？",
+      "expected": {
+        "博物馆": "大英博物馆"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '白釉暗花佛教徽记内款瓷碗'\nRETURN r.name AS relic_name, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "白釉暗花佛教徽记内款瓷碗",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「白釉暗花佛教徽记内款瓷碗」收藏于**大英博物馆**。根据知识图谱中的关联信息，该文物与“大英博物馆”之间存在“收藏于”关系。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "馆藏关系",
+      "question": "图谱中，文物「青花釉下海景图宝塔松树飞鸟礁石纹铜口沿碗」收藏在哪家博物馆？",
+      "expected": {
+        "博物馆": "大英博物馆"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '青花釉下海景图宝塔松树飞鸟礁石纹铜口沿碗'\nRETURN r.name, m.museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "r.name": "青花釉下海景图宝塔松树飞鸟礁石纹铜口沿碗",
+          "m.museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「青花釉下海景图宝塔松树飞鸟礁石纹铜口沿碗」收藏于大英博物馆。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "馆藏关系",
+      "question": "图谱中，文物「修道生活图册」收藏在哪家博物馆？",
+      "expected": {
+        "博物馆": "大英博物馆"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '修道生活图册'\nRETURN r.name AS relic_name, m.museum_name AS museum_name, m.location AS museum_location, m.description AS museum_description\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "修道生活图册",
+          "museum_name": "大英博物馆",
+          "museum_location": null,
+          "museum_description": null
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「修道生活图册」收藏于**大英博物馆**。知识图谱中未提供该博物馆的具体位置和详细介绍信息。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "馆藏关系",
+      "question": "图谱中，文物「龙泉窑灰绿釉十字金刚杵纹碗」收藏在哪家博物馆？",
+      "expected": {
+        "博物馆": "大英博物馆"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '龙泉窑灰绿釉十字金刚杵纹碗'\nRETURN r.name AS relic_name, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "龙泉窑灰绿釉十字金刚杵纹碗",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「龙泉窑灰绿釉十字金刚杵纹碗」收藏于大英博物馆。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "馆藏关系",
+      "question": "图谱中，文物「灰白斑驳半透玉编篮」收藏在哪家博物馆？",
+      "expected": {
+        "博物馆": "大英博物馆"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '灰白斑驳半透玉编篮'\nRETURN r.name AS relic_name, m.museum_name AS museum_name, m.description AS museum_description,\n       m.location AS museum_location, m.established_year AS established_year\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "灰白斑驳半透玉编篮",
+          "museum_name": "大英博物馆",
+          "museum_description": null,
+          "museum_location": null,
+          "established_year": null
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n文物「灰白斑驳半透玉编篮」收藏于**大英博物馆**。知识图谱中该文物与博物馆的关联记录显示其 museum_name 为“大英博物馆”；关于该博物馆的描述、所在地及建立年份等信息暂未提供。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "馆藏关系",
+      "question": "图谱中，文物「阿弥陀佛观音菩萨立像绘幡」收藏在哪家博物馆？",
+      "expected": {
+        "博物馆": "大英博物馆"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '阿弥陀佛观音菩萨立像绘幡'\nRETURN r.name, m.museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "r.name": "阿弥陀佛观音菩萨立像绘幡",
+          "m.museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n根据知识图谱信息，文物「阿弥陀佛观音菩萨立像绘幡」收藏于**大英博物馆**。\n\n其关联路径为：文物「阿弥陀佛观音菩萨立像绘幡」—收藏于→大英博物馆。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "组合查询",
+      "question": "馆藏于「大英博物馆」的「白炻模塑象首四尊承托碗」是什么年代、属于什么类别？",
+      "expected": {
+        "年代": "唐朝",
+        "类别": "碗"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '白炻模塑象首四尊承托碗'\n  AND (\n    toLower(m.museum_name) CONTAINS toLower('大英博物馆')\n    OR toLower(m.museum_name) CONTAINS toLower('British Museum')\n    OR toLower(m.museum_name) CONTAINS toLower('大英')\n  )\nRETURN r.name AS relic_name, r.dynasty AS dynasty, r.type AS type, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "白炻模塑象首四尊承托碗",
+          "dynasty": "唐朝",
+          "type": "碗",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n「白炻模塑象首四尊承托碗」的年代为**唐朝（唐代）**，类别为**碗**，现馆藏于**大英博物馆**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "组合查询",
+      "question": "馆藏于「大英博物馆」的「青花仕女观童嬉戏图锥形碗」是什么年代、属于什么类别？",
+      "expected": {
+        "年代": "明朝",
+        "类别": "碗"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '青花仕女观童嬉戏图锥形碗'\n  AND (toLower(m.museum_name) CONTAINS toLower('大英博物馆')\n       OR toLower(m.museum_name) CONTAINS toLower('British Museum')\n       OR toLower(m.museum_name) CONTAINS toLower('大英'))\nRETURN r.name AS relic_name, r.dynasty AS dynasty, r.type AS type, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "青花仕女观童嬉戏图锥形碗",
+          "dynasty": "明朝",
+          "type": "碗",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n「青花仕女观童嬉戏图锥形碗」现藏于大英博物馆，其年代为**明朝**，类别为**碗**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "组合查询",
+      "question": "馆藏于「大英博物馆」的「绢本墨笔行书扇面册页」是什么年代、属于什么类别？",
+      "expected": {
+        "年代": "清朝",
+        "类别": "册页 | 扇面 | 书法 | 绘画"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE (toLower(m.museum_name) CONTAINS toLower('大英博物馆')\n   OR toLower(m.museum_name) CONTAINS toLower('British Museum')\n   OR toLower(m.museum_name) CONTAINS toLower('大英'))\n  AND r.name CONTAINS '绢本墨笔行书扇面册页'\nRETURN r.name AS relic_name, r.dynasty AS dynasty, r.type AS type, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "绢本墨笔行书扇面册页",
+          "dynasty": "清朝",
+          "type": "册页 | 扇面 | 书法 | 绘画",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n「绢本墨笔行书扇面册页」现藏于大英博物馆，其年代为**清朝**，类别包括**册页、扇面、书法、绘画**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "组合查询",
+      "question": "馆藏于「大英博物馆」的「丝绸彩绘莲花瓣纹饰边配重板缝线横幅」是什么年代、属于什么类别？",
+      "expected": {
+        "年代": "唐朝 | 五代 | 宋朝",
+        "类别": "幡画"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '丝绸彩绘莲花瓣纹饰边配重板缝线横幅'\n  AND (toLower(m.museum_name) CONTAINS toLower('大英博物馆')\n       OR toLower(m.museum_name) CONTAINS toLower('British Museum')\n       OR toLower(m.museum_name) CONTAINS toLower('大英'))\nRETURN r.name AS relic_name, r.dynasty AS dynasty, r.type AS type, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "丝绸彩绘莲花瓣纹饰边配重板缝线横幅",
+          "dynasty": "唐朝 | 五代 | 宋朝",
+          "type": "幡画",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n「丝绸彩绘莲花瓣纹饰边配重板缝线横幅」现藏于大英博物馆。知识图谱中其年代标注为“唐朝 | 五代 | 宋朝”，即年代信息涉及唐、五代、宋三个时期，未进一步明确为其中单一朝代；其类别为“幡画”。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "组合查询",
+      "question": "馆藏于「大英博物馆」的「松树图册」是什么年代、属于什么类别？",
+      "expected": {
+        "年代": "明朝",
+        "类别": "册页 | 绘画"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '松树图册'\n  AND (toLower(m.museum_name) CONTAINS toLower('大英博物馆')\n       OR toLower(m.museum_name) CONTAINS toLower('British Museum')\n       OR toLower(m.museum_name) CONTAINS toLower('大英'))\nRETURN r.name AS relic_name, r.dynasty AS dynasty, r.type AS type, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "松树图册",
+          "dynasty": "明朝",
+          "type": "册页 | 绘画",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n「松树图册」的年代为**明朝**，类别属于**册页、绘画**，现藏于**大英博物馆**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "组合查询",
+      "question": "馆藏于「大英博物馆」的「透明白釉瓷碗残片」是什么年代、属于什么类别？",
+      "expected": {
+        "年代": "唐朝 | 五代 | 北宋",
+        "类别": "碗"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '透明白釉瓷碗残片'\n  AND (toLower(m.museum_name) CONTAINS toLower('大英博物馆')\n       OR toLower(m.museum_name) CONTAINS toLower('British Museum')\n       OR toLower(m.museum_name) CONTAINS toLower('大英'))\nRETURN r.name AS relic_name, r.dynasty AS dynasty, r.type AS type, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "透明白釉瓷碗残片",
+          "dynasty": "唐朝 | 五代 | 北宋",
+          "type": "碗",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n根据知识图谱信息，馆藏于「大英博物馆」的「透明白釉瓷碗残片」：\n- **年代**：唐朝、五代、北宋（知识图谱中并列标注为这三个时期）\n- **类别**：碗\n\n因此，该文物属于白釉瓷碗残片，年代信息并非单一朝代，而是涵盖唐、五代至北宋时期。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "组合查询",
+      "question": "馆藏于「大英博物馆」的「明成化直壁斗彩蜀葵纹小碗」是什么年代、属于什么类别？",
+      "expected": {
+        "年代": "明朝 | 正德",
+        "类别": "碗"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '明成化直壁斗彩蜀葵纹小碗'\n  AND (toLower(m.museum_name) CONTAINS toLower('大英博物馆')\n    OR toLower(m.museum_name) CONTAINS toLower('British Museum')\n    OR toLower(m.museum_name) CONTAINS toLower('大英'))\nRETURN r.name AS relic_name, r.dynasty AS dynasty, r.type AS type, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "明成化直壁斗彩蜀葵纹小碗",
+          "dynasty": "明朝 | 正德",
+          "type": "碗",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n“明成化直壁斗彩蜀葵纹小碗”现藏于大英博物馆。根据知识图谱记录，其年代为【明朝】，并标注有【正德】；类别为【碗】。需要注意：文物名称中出现“明成化”，而图谱年代字段同时列出“明朝”和“正德”，二者在年号信息上存在不一致，若需精确断代建议进一步核对。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "组合查询",
+      "question": "馆藏于「大英博物馆」的「珐琅彩花卉纹碗」是什么年代、属于什么类别？",
+      "expected": {
+        "年代": "清朝 | 嘉庆",
+        "类别": "碗"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name = '珐琅彩花卉纹碗'\n  AND (toLower(m.museum_name) CONTAINS toLower('大英博物馆')\n       OR toLower(m.museum_name) CONTAINS toLower('British Museum')\n       OR toLower(m.museum_name) CONTAINS toLower('大英'))\nRETURN r.name, r.dynasty, r.type\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "r.name": "珐琅彩花卉纹碗",
+          "r.dynasty": "清朝 | 嘉庆",
+          "r.type": "碗"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n根据知识图谱信息，这件「珐琅彩花卉纹碗」的年代和类别如下：\n\n- **年代**：清朝嘉庆时期。\n- **类别**：碗（属于珐琅彩瓷器类器物）。\n\n补充说明：当前知识图谱查询结果中没有包含该文物的收藏机构信息，因此无法据此确认它是否馆藏于「大英博物馆」。如需确认收藏地点，需要进一步查询文物与博物馆之间的关联数据。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "组合查询",
+      "question": "馆藏于「大英博物馆」的「越窑青瓷六瓣葵口金彩足碗」是什么年代、属于什么类别？",
+      "expected": {
+        "年代": "北宋",
+        "类别": "碗"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE r.name CONTAINS '越窑青瓷六瓣葵口金彩足碗'\n  AND (toLower(m.museum_name) CONTAINS toLower('大英博物馆')\n       OR toLower(m.museum_name) CONTAINS toLower('British Museum')\n       OR toLower(m.museum_name) CONTAINS toLower('大英'))\nRETURN r.name AS relic_name, r.dynasty AS dynasty, r.type AS type, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "越窑青瓷六瓣葵口金彩足碗",
+          "dynasty": "北宋",
+          "type": "碗",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n「越窑青瓷六瓣葵口金彩足碗」现藏于大英博物馆，其年代为**北宋**，类别为**碗**。",
+      "response_error": null,
+      "answer_correct": true
+    },
+    {
+      "category": "组合查询",
+      "question": "馆藏于「大英博物馆」的「定窑铜扣口沿乳白釉模印牡丹梅纹花卉瓷碗」是什么年代、属于什么类别？",
+      "expected": {
+        "年代": "晋朝",
+        "类别": "碗"
+      },
+      "cypher": "cypher\nMATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)\nWHERE (toLower(m.museum_name) CONTAINS toLower('大英博物馆')\n   OR toLower(m.museum_name) CONTAINS toLower('British Museum')\n   OR toLower(m.museum_name) CONTAINS toLower('大英'))\n  AND (r.name = '定窑铜扣口沿乳白釉模印牡丹梅纹花卉瓷碗'\n   OR r.name CONTAINS '定窑铜扣口沿乳白釉模印牡丹梅纹花卉瓷碗')\nRETURN r.name AS relic_name, r.dynasty AS dynasty, r.type AS type, m.museum_name AS museum_name\nLIMIT 5",
+      "cypher_executed": true,
+      "rows": [
+        {
+          "relic_name": "定窑铜扣口沿乳白釉模印牡丹梅纹花卉瓷碗",
+          "dynasty": "晋朝",
+          "type": "碗",
+          "museum_name": "大英博物馆"
+        }
+      ],
+      "query_error": null,
+      "answer": "【基于知识图谱】\n「定窑铜扣口沿乳白釉模印牡丹梅纹花卉瓷碗」现藏于大英博物馆。根据知识图谱信息，其年代为**晋朝**，类别/器型为**碗**。",
+      "response_error": null,
+      "answer_correct": true
+    }
+  ],
+  "summary": {
+    "total": 30,
+    "cypher_executed": 30,
+    "answer_correct": 30
+  }
+}
