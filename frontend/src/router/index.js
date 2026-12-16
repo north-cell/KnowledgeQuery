@@ -33,18 +33,6 @@ const routes = [
     name: 'PrivacyPolicy',
     component: () => import('../views/PrivacyPolicy.vue')
   },
-  {
-    path: '/forgot-password',
-    name: 'ForgotPassword',
-    component: () => import('../views/ForgotPassword.vue'),
-    meta: { requiresAuth: false }
-  },
-  {
-    path: '/reset-password',
-    name: 'ResetPassword',
-    component: () => import('../views/ResetPassword.vue'),
-    meta: { requiresAuth: false }
-  }
 ];
 
 const router = createRouter({

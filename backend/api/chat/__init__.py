@@ -3,7 +3,10 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from core.databases import get_db
 from core.auth.jwt import get_current_user, TokenData
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from core.databases import ChatSession
+from config.config_info import settings
+from services.agent import history, RunError
 from typing import List, Optional
 import time  # 添加time模块导入
 import asyncio  # 添加asyncio模块导入
@@ -22,7 +25,7 @@ router = APIRouter()
 # 定义请求/响应模型
 class ChatSessionCreate(BaseModel):
     title: str = "新对话"
-    type: int = 1  # 默认为普通问答
+    type: int = Field(default=1, ge=1, le=4, strict=True)
 
 class ChatSessionUpdate(BaseModel):
     title: str
@@ -51,6 +54,8 @@ async def create_session(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    if request.type == 4 and not settings.AGENT_ENABLED:
+        raise RunError(409, 'agent_disabled')
     try:
         session = create_chat_session(db, current_user.user_id, request.title, request.type)
         return {
@@ -122,6 +127,7 @@ async def get_session(
         result = get_chat_session(db, session_id, current_user.user_id)
         session = result["session"]
         messages = result["messages"]
+        runs = history(db, session_id) if session.type == 4 and settings.AGENT_ENABLED else {}
         
         return {
             "code": 200,
@@ -139,7 +145,8 @@ async def get_session(
                         "id": msg.id,
                         "content": msg.content,
                         "is_user": msg.is_user,
-                        "created_at": msg.created_at
+                        "created_at": msg.created_at,
+                        **runs.get(msg.id, {})
                     } for msg in messages
                 ]
             }
@@ -217,6 +224,11 @@ async def update_session(
             "data": None
         }
 
+def reject_guide(db, sid, uid):
+    if db.query(ChatSession.id).filter_by(id=sid, user_id=uid, type=4).first():
+        raise RunError(409, "use_agent_api")
+
+
 # 发送消息并获取AI回复
 @router.post("/sessions/{session_id}/messages", summary="发送消息")
 async def create_message(
@@ -225,6 +237,7 @@ async def create_message(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    reject_guide(db, session_id, current_user.user_id)
     try:
         result = await send_message(db, session_id, current_user.user_id, request.content)
         user_message = result["user_message"]
@@ -269,6 +282,7 @@ async def create_stream_message(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    reject_guide(db, session_id, current_user.user_id)
     try:
         # 保存用户消息并获取流式响应
         async def event_generator():

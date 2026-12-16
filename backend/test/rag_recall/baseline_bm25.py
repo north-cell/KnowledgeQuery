@@ -1,58 +1,20 @@
 """Offline BM25 baseline. Run this script from the project root."""
 
 import argparse
-from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
-import math
 from pathlib import Path
-import re
+import sys
 from time import perf_counter
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from core.rag.lexical import B, K1, TOP_K, build_index, search
+from core.rag.sections import parse_sections
+
 CORPUS_PATH = Path("algorithm/Demo_RAG_v2/故宫国博.txt")
 CASES_PATH = Path("backend/test/rag_recall/cases.json")
-K1 = 1.2
-B = 0.75
-TOP_K = 3
-
-
-def parse_sections(text):
-    """Return title-to-content mappings in the original corpus order."""
-    sections = {}
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    for part in re.split(r"(?m)(?=^【[^】\n]+】)", text)[1:]:
-        title = part.splitlines()[0]
-        if title in sections:
-            raise ValueError(f"Duplicate section title: {title}")
-        sections[title] = part.partition("来源：")[0]
-    if not sections:
-        raise ValueError("Corpus has no titled sections")
-    return sections
-
-
-def _bigrams(text):
-    normalized = re.sub(r"[^\u4e00-\u9fff0-9a-z]", "", text.lower())
-    return [normalized[i:i + 2] for i in range(len(normalized) - 1)]
-
-
-def search(question, documents, inverse_document_frequency, average_length):
-    """Rank indexed titles and return up to three with positive scores."""
-    terms = sorted(set(_bigrams(question)))
-    if not terms or not average_length:
-        return []
-
-    def score(frequencies):
-        norm = K1 * (1 - B + B * frequencies.total() / average_length)
-        return sum(
-            inverse_document_frequency[term] * frequencies[term] * (K1 + 1)
-            / (frequencies[term] + norm)
-            for term in terms if frequencies[term]
-        )
-
-    ranked = sorted(documents, key=lambda title: -score(documents[title]))
-    return [title for title in ranked[:TOP_K] if score(documents[title]) > 0]
 
 
 def evaluate(sections, cases):
@@ -83,18 +45,12 @@ def evaluate(sections, cases):
         if missing:
             raise ValueError(f"Case {number:02d} has unknown evidence titles: {missing}")
 
-    documents = {title: Counter(_bigrams(content)) for title, content in sections.items()}
-    document_frequency = Counter(term for frequencies in documents.values() for term in frequencies)
-    average_length = sum(frequencies.total() for frequencies in documents.values()) / len(documents)
-    inverse_document_frequency = {
-        term: math.log(1 + (len(documents) - count + 0.5) / (count + 0.5))
-        for term, count in document_frequency.items()
-    }
+    index = build_index(sections)
 
     results = []
     for number, case in enumerate(cases, 1):
         started = perf_counter()
-        retrieved = search(case["question"], documents, inverse_document_frequency, average_length)
+        retrieved = search(case["question"], *index)
         elapsed_ms = (perf_counter() - started) * 1000
         expected = case["evidence"]
         hits = len(set(expected).intersection(retrieved))

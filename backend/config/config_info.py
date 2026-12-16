@@ -1,8 +1,12 @@
 from pydantic_settings import BaseSettings
 from functools import lru_cache
-from typing import Optional
+from typing import Optional, Literal
 
 class Settings(BaseSettings):
+    AGENT_DEMO: bool = False
+    AGENT_DECISION_MODE: Literal["native", "json"] = "native"
+    AGENT_ENABLED: bool = True
+    DEV_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     # 数据库配置
     MYSQL_IP: str
     MYSQL_PORT: str

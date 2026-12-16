@@ -1,0 +1,8 @@
+[
+  {"v":1,"run_id":"r1","seq":1,"type":"run.started","payload":{}},
+  {"v":1,"run_id":"r1","seq":2,"type":"tool.started","payload":{"name":"search_docs"}},
+  {"v":1,"run_id":"r1","seq":3,"type":"tool.finished","payload":{"status":"ok","hits":1,"name":"search_docs"}},
+  {"v":1,"run_id":"r1","seq":4,"type":"evidence.ready","payload":{"evidence":[{"ref":"E1","title":"后母戊青铜方鼎","excerpt":"国博公布的重量为832.84千克，通高133厘米。","urls":[],"locator":"52–53"}]}},
+  {"v":1,"run_id":"r1","seq":5,"type":"answer.delta","payload":{"text":"重832.84千克。[E1]\n\n原文"}},
+  {"v":1,"run_id":"r1","seq":6,"type":"run.completed","payload":{}}
+]

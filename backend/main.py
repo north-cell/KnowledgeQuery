@@ -1,39 +1,67 @@
-from fastapi import FastAPI, APIRouter
-from starlette.middleware.cors import CORSMiddleware
-from api import AccountRouter,ChatRouter,KnowledgeBaseRouter
-
-origins = [
-    "*"
-]
-
-
-from fastapi.staticfiles import StaticFiles
+import asyncio
+from contextlib import asynccontextmanager
 
 import uvicorn
+from fastapi import FastAPI, APIRouter
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from starlette.middleware.cors import CORSMiddleware
 
-from pathlib import Path
+from api import AccountRouter, ChatRouter, KnowledgeBaseRouter, AgentRouter
+from api.agent import run_error
+from services.agent import RunError, service
+from config.config_info import settings
 
-app = FastAPI()
+
+async def expire_events():
+    while True:
+        await asyncio.sleep(600)
+        service.purge()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    if not settings.AGENT_ENABLED:
+        yield
+        return
+    service.recover()
+    cleanup = asyncio.create_task(expire_events())
+    try:
+        yield
+    finally:
+        tasks = [cleanup, *service.tasks.values()]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+app = FastAPI(lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,            # 允许的域名
-    allow_credentials=True,           # 允许携带凭证
-    allow_methods=["*"],              # 允许的 HTTP 方法，如 GET, POST 等
-    allow_headers=["*"],              # 允许的请求头
+    allow_origins=[origin.strip() for origin in settings.DEV_ORIGINS.split(',')
+                   if origin.strip().startswith(('http://', 'https://'))],
+    allow_credentials=True,
+    allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    allow_headers=['Authorization', 'Content-Type'],
 )
+app.add_exception_handler(RunError, run_error)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    if request.url.path.startswith('/v1/api/agent/'):
+        return await run_error(request, RunError(422, 'invalid_request'))
+    return await request_validation_exception_handler(request, exc)
 
 
 router = APIRouter()
-router.include_router(AccountRouter, prefix="/account", tags=["account"])
-router.include_router(ChatRouter, prefix="/chat", tags=["chat"])
-router.include_router(KnowledgeBaseRouter, prefix="/knowledgebase", tags=["knowledgebase"])
+router.include_router(AccountRouter, prefix='/account', tags=['account'])
+router.include_router(ChatRouter, prefix='/chat', tags=['chat'])
+router.include_router(KnowledgeBaseRouter, prefix='/knowledgebase', tags=['knowledgebase'])
+if settings.AGENT_ENABLED:
+    router.include_router(AgentRouter, prefix='/agent', tags=['agent'])
+app.include_router(router, prefix='/v1/api')
 
-app.include_router(router, prefix="/v1/api")
 
-
-if __name__ == "__main__":
-  
-#   print(config.config.DOCS_PATH)
-  config = uvicorn.Config("main:app", host="0.0.0.0", port=9988, reload=True)
-  server = uvicorn.Server(config)
-  server.run()
+if __name__ == '__main__':
+    uvicorn.run('main:app', host='127.0.0.1', port=9988, reload=True)

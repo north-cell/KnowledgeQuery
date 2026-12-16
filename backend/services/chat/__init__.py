@@ -33,7 +33,7 @@ def get_user_chat_sessions(db: Session, user_id: int):
     try:
         return db.query(ChatSession).filter(
             ChatSession.user_id == user_id
-        ).order_by(ChatSession.updated_at.desc()).all()
+        ).order_by(ChatSession.updated_at.desc(), ChatSession.id.desc()).all()
     except Exception as e:
         logger.error(f"获取用户聊天会话失败: {str(e)}")
         raise HTTPException(
@@ -57,7 +57,7 @@ def get_chat_session(db: Session, session_id: int, user_id: int):
         
         messages = db.query(ChatMessage).filter(
             ChatMessage.session_id == session_id
-        ).order_by(ChatMessage.created_at).all()
+        ).order_by(ChatMessage.created_at, ChatMessage.id).all()
         
         return {
             "session": session,
@@ -78,7 +78,7 @@ def delete_chat_session(db: Session, session_id: int, user_id: int):
         session = db.query(ChatSession).filter(
             ChatSession.id == session_id,
             ChatSession.user_id == user_id
-        ).first()
+        ).with_for_update().first()
         
         if not session:
             raise HTTPException(
@@ -86,8 +86,15 @@ def delete_chat_session(db: Session, session_id: int, user_id: int):
                 detail="聊天会话不存在"
             )
         
+        active = []
+        if session.type == 4:
+            from services.agent import service, Run, ACTIVE
+            active = [r.id for r in db.query(Run.id).filter(
+                Run.session_id == session_id, Run.status.in_(ACTIVE))]
         db.delete(session)
         db.commit()
+        for rid in active:
+            service.stop(rid)
         return {"message": "删除成功"}
     except HTTPException as e:
         raise e
@@ -153,7 +160,7 @@ async def send_message(db: Session, session_id: int, user_id: int, content: str)
         # 获取历史消息，构建上下文
         history_messages = db.query(ChatMessage).filter(
             ChatMessage.session_id == session_id
-        ).order_by(ChatMessage.created_at).all()
+        ).order_by(ChatMessage.created_at, ChatMessage.id).all()
         
         # 将历史消息转换为DeepSeek API所需的格式
         messages_for_api = []
@@ -227,7 +234,7 @@ async def send_streaming_message(db: Session, session_id: int, user_id: int, con
         # 获取历史消息，构建上下文
         history_messages = db.query(ChatMessage).filter(
             ChatMessage.session_id == session_id
-        ).order_by(ChatMessage.created_at).all()
+        ).order_by(ChatMessage.created_at, ChatMessage.id).all()
         
         # 将历史消息转换为API所需的格式
         messages_for_api = []

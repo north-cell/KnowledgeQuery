@@ -1,35 +1,41 @@
-@import './base.css';
-
-#app {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 2rem;
-  font-weight: normal;
+:root {
+  --song: "Songti SC", "STZhongsong", "Noto Serif CJK SC", "SimSun", serif;
+  --cinnabar: #942e25;
+  --el-color-primary: var(--cinnabar);
+  --el-color-primary-dark-2: #78251e;
+  --el-color-primary-light-3: #b95746;
+  --el-color-primary-light-9: #fcf0e4;
 }
-
-a,
-.green {
-  text-decoration: none;
-  color: hsla(160, 100%, 37%, 1);
-  transition: 0.4s;
-  padding: 3px;
+*, *::before, *::after { box-sizing:border-box; }
+body, h1, h2, h3, p, blockquote { margin:0; }
+body {
+  font: 15px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif;
+  color:#302820;
+  background:#faf6ec;
+  -webkit-font-smoothing:antialiased;
 }
-
-@media (hover: hover) {
-  a:hover {
-    background-color: hsla(160, 100%, 37%, 0.2);
-  }
+a { color:var(--cinnabar); text-decoration:none }
+a:hover { text-decoration:underline; text-underline-offset:4px }
+:focus-visible { outline:2px solid #a96627; outline-offset:4px; }
+.notice {
+  display:grid;
+  min-height:100dvh;
+  place-content:center;
+  justify-items:center;
+  gap:22px;
+  background:linear-gradient(#fffaf0eb,#fffaf0fa),url(/palace.webp) center/cover;
 }
-
-@media (min-width: 1024px) {
-  body {
-    display: flex;
-    place-items: center;
-  }
-
-  #app {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    padding: 0 2rem;
+.notice h1 { font:32px var(--song); letter-spacing:.18em }
+::view-transition-old(root) { animation:fade-paper .45s ease both }
+::view-transition-new(root) { animation:unfold .68s cubic-bezier(.23,.7,.24,1) both }
+@keyframes fade-paper { to { opacity:0; transform:scale(1.035) } }
+@keyframes unfold { from { clip-path:inset(0 50%); } to { clip-path:inset(0); } }
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after {
+    animation-duration:.01ms!important;
+    animation-delay:0s!important;
+    animation-iteration-count:1!important;
+    transition-duration:.01ms!important;
+    scroll-behavior:auto!important;
   }
 }

@@ -72,15 +72,6 @@ export const accountApi = {
     return api.get('/account/me');
   },
   
-  // 检查用户是否存在（找回密码用）
-  checkUserExist: (data) => {
-    return api.post('/account/check_user', data)
-  },
-  
-  // 重置密码
-  resetPassword: (data) => {
-    return api.post('/account/reset_password', data)
-  },
 };
 
 // 聊天相关API
@@ -157,3 +148,13 @@ export const chatApi = {
 };
 
 export default api;
+
+export const agentApi = {
+  create: (sid, content, client_request_id) => api.post(`/agent/sessions/${sid}/runs`, {content, client_request_id}),
+  detail: id => api.get(`/agent/runs/${id}`),
+  cancel: id => api.post(`/agent/runs/${id}/cancel`),
+  events: (id, after, signal) => fetch(`${API_BASE_URL}/agent/runs/${id}/events?after=${after}`, {
+    headers: {Authorization: `Bearer ${localStorage.getItem('token')}`, Accept: 'text/event-stream'},
+    cache: 'no-store', signal
+  })
+}

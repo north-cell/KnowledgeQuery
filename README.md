@@ -4,7 +4,25 @@
 
 ## 🚀 项目介绍 (Project Overview)
 
-KnowledgeQuery 是一个融合多模式的博物馆智能问答助手，旨在运用前沿人工智能技术，为博物馆参观者及研究人员提供一个高效、精准、友好的知识获取与智能交互平台。本系统成功实现了基础聊天、知识库问答 (RAG) 和知识图谱问答三种核心模式，以满足不同场景下的用户需求，并支持流畅的实时交互体验。
+KnowledgeQuery 是一个融合多模式的博物馆智能问答助手，旨在运用前沿人工智能技术，为博物馆参观者及研究人员提供一个高效、精准、友好的知识获取与智能交互平台。本系统成功实现了基础聊天、知识库问答 (RAG)、知识图谱问答和智能导览四种模式，以满足不同场景下的用户需求，并支持流畅的实时交互体验。
+
+## 智能导览（T02–T05）
+
+在隔离开发环境中使用模拟账户。沿用 `backend/.env` 的 MySQL、JWT 和模型配置，先备份开发库。使用 MySQL 8、InnoDB 和 utf8mb4。以下命令从项目根目录开始，在 PowerShell 中执行。
+
+```powershell
+cd backend
+.\venv\Scripts\python.exe -m core.databases.migrate_agent
+.\venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 9988
+```
+
+另开终端，在 `frontend` 设置 `VITE_APP_BASE_URL=http://127.0.0.1:9988/v1/api` 并运行 `npm run dev`。登录后点击「智能导览」，提问“司母戊鼎有多重？”，用引用按钮查看原文。Esc 关闭原文，停止会向服务端发送取消请求。每轮独立检索，追问时请写明藏品名。
+
+- 默认单实例、单 worker。重启将遗留的排队或运行中请求标为失败。事件可续读 24 小时，过期后通过运行详情读取最终答案和引用。
+- `AGENT_DEMO=true` 使用本地摘录演示，导览不请求外部模型。真实模式默认 `AGENT_DECISION_MODE=native`，若提供商不支持工具调用，可设置为 `json`。后端运行 `python -m core.agent.probe` 可用公开方鼎题检查模型能力，会产生模型调用。
+- 迁移会检查旧表结构，登记版本并增加运行、证据、事件表。回退时设置 `AGENT_ENABLED=false` 并重启，保留表和历史。开发来源由 `DEV_ORIGINS` 指定，多个来源用逗号分隔。未验证的密码重置和相关校验入口已停用。
+- 后端离线回归用 `python -m unittest discover -s test`。在本机 MySQL 上另跑 `python -m unittest discover -s integration`，测试会创建并清理随机命名的独立数据库，需要建库和删库权限。
+- 前端运行 `npm test` 和 `npm run build`。装有 playwright-core、Edge 和 Playwright FFmpeg 时，可运行 `node e2e/guide.cjs`，以模拟接口生成 `docs/agent-demo/` 下的截图与录屏。
 
 ## ✨ 核心功能 (Core Features)
 - [x] 🧩 基础聊天模式
@@ -155,4 +173,3 @@ KnowledgeQuery 是一个融合多模式的博物馆智能问答助手，旨在�
     npm run dev
     ```
     前端应用通常会在 `http://localhost:5173` 或类似端口启动。
-

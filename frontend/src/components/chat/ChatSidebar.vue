@@ -1,42 +1,21 @@
 <template>
-  <div class="sidebar" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
+  <div :inert="sidebarCollapsed" class="sidebar" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <div class="sidebar-header">
-      <h1>✨ 知识问答系统</h1>
-      <div class="sidebar-toggle" @click="toggleSidebar">
-        <el-icon :size="18">
-          <Fold v-if="!sidebarCollapsed" />
-          <Expand v-else />
-        </el-icon>
-      </div>
+      <PalaceMark class="mark" />
+      <h1>宫阙问知</h1>
+      <button class="sidebar-toggle" aria-label="折叠侧栏" @click="toggleSidebar">
+        <el-icon :size="18"><Fold /></el-icon>
+      </button>
     </div>
     <div class="sidebar-content">
-      <!-- 主导航菜单 -->
-      <div class="main-menu">
-        <!-- 新建会话按钮 -->
-        <div class="chat-button chat-button-1" @click="createNewSession(1)">
-          <span class="icon">🧩</span>
-          <span class="text">新建会话</span>
-        </div>
-        
-        <!-- 新建知识库问答按钮 -->
-        <div class="chat-button chat-button-2" @click="createNewSession(2)">
-          <span class="icon">📂</span>
-          <span class="text">新建知识库问答</span>
-        </div>
-        
-        <!-- 新建知识图谱问答按钮 -->
-        <div class="chat-button chat-button-3" @click="createNewSession(3)">
-          <span class="icon">🌐</span>
-          <span class="text">新建知识图谱问答</span>
-        </div>
-        
-        <!-- 历史会话部分 -->
-        <div class="menu-item history-title">
-          <span class="menu-icon">🗂️</span>
-          <span class="menu-text">历史会话</span>
-        </div>
-        
-        <!-- 历史会话列表 -->
+      <nav class="main-menu" aria-label="新建会话">
+        <button v-for="type in [4,1,2,3]" :key="type" class="chat-button" :class="{guide:type===4}" @click="createNewSession(type)">
+          <el-icon><component :is="icons[type]"/></el-icon>
+          {{ labels[type] }}
+          <el-icon class="add"><Plus/></el-icon>
+        </button>
+      </nav>
+      <div class="history-title">历史会话</div>
         <div class="submenu">
           <div
             v-for="session in chatSessions"
@@ -44,8 +23,8 @@
             :class="['submenu-item', currentSessionId === session.id ? 'active' : '']"
             @click="switchSession(session.id)"
           >
-            <span class="session-type-emoji">{{ getSessionTypeEmoji(session.type) }}</span>
-            <span class="session-title">{{ session.title }}</span>
+            <el-icon><component :is="icons[session.type]"/></el-icon>
+            <button class="session-title" :title="session.title">{{ session.title }}</button>
             <div class="session-actions">
               <el-dropdown trigger="click" @click.stop>
                 <el-icon><MoreFilled /></el-icon>
@@ -66,18 +45,17 @@
             暂无会话历史
           </div>
         </div>
-      </div>
     </div>
     <div class="sidebar-footer">
       <div class="user-panel" @click="toggleUserMenu">
-        <span class="user-emoji">👤</span>
+        <span class="portrait">{{ user?.name?.slice(0,1) || "客" }}</span>
         <div class="user-info">
           <div class="username">{{ user?.name || '未登录' }}</div>
           <div class="user-status">
             <span class="status-dot"></span> 在线
           </div>
         </div>
-        <!-- 用户菜单 -->
+        <el-icon class="add"><ArrowUp /></el-icon>
         <div class="user-menu" v-if="showUserMenu">
           <div class="user-menu-item" @click="handleLogout">
             <el-icon><SwitchButton /></el-icon>
@@ -91,7 +69,7 @@
     <el-dialog
       v-model="renameDialogVisible"
       title="重命名会话"
-      width="30%"
+      width="min(90vw,400px)" append-to-body
       :close-on-click-modal="false"
     >
       <el-input v-model="newSessionTitle" placeholder="请输入新的会话名称" />
@@ -108,38 +86,24 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { useRouter } from 'vue-router'
-import { chatApi } from '../../services/api'
-import { 
-  ChatDotSquare,
-  ChatLineRound,
-  Edit,
-  Delete,
-  Plus,
-  MoreFilled,
-  SwitchButton,
-  Fold,  // 添加折叠图标
-  Expand  // 添加展开图标
-} from '@element-plus/icons-vue'
 
-// 会话类型对应的Emoji
-const SESSION_TYPE_EMOJIS = {
-  1: '🧩', // 普通问答
-  2: '📂', // 知识库问答
-  3: '🌐', // 知识图谱问答
-  'default': '🧩' // 默认Emoji
-}
+import { chatApi } from '../../services/api'
+import PalaceMark from '../PalaceMark.vue'
+import { ChatLineRound, Reading, Connection, Compass, Edit, Delete, Plus, MoreFilled, SwitchButton, Fold, ArrowUp } from '@element-plus/icons-vue'
+const icons = {1:ChatLineRound, 2:Reading, 3:Connection, 4:Compass}
+const labels = {1:'新建会话',2:'知识库问答',3:'知识图谱问答',4:'智能导览'}
 
 // 会话类型对应的默认标题
 const SESSION_TYPE_TITLES = {
   1: '新对话',
   2: '新知识库问答',
-  3: '新知识图谱问答'
+  3: '新知识图谱问答',
+  4: '智能导览'
 }
 
 const props = defineProps({
   currentSessionId: {
-    type: String,
+    type: [String, Number],
     default: null
   },
   chatSessions: {
@@ -162,8 +126,7 @@ const emit = defineEmits([
   'logout'
 ])
 
-const router = useRouter()
-const activeMenu = ref('chat')
+
 const renameDialogVisible = ref(false)
 const newSessionTitle = ref('')
 const sessionToRename = ref(null)
@@ -174,16 +137,6 @@ const user = computed(() => {
   const userStr = localStorage.getItem('user')
   return userStr ? JSON.parse(userStr) : null
 })
-
-// 获取会话类型对应的Emoji
-const getSessionTypeEmoji = (type) => {
-  return SESSION_TYPE_EMOJIS[type] || SESSION_TYPE_EMOJIS.default
-}
-
-// 激活聊天页面
-const activateChat = () => {
-  activeMenu.value = 'chat'
-}
 
 // 切换会话
 const switchSession = (sessionId) => {
@@ -291,459 +244,41 @@ const handleLogout = () => {
 
 <style scoped>
 .sidebar {
-  width: 350px;
-  display: flex;
-  flex-direction: column;
-  background-color: #ffffff;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-  transition: all 0.3s;
-  z-index: 100;
-  height: 100vh;
-  border-right: 1px solid #eeeeee;
-  position: relative;
+  display:flex; flex-direction:column; flex:none; width:254px; position:relative; z-index:1000;
+  background:linear-gradient(160deg,#822b25,#6a211f 55%,#551917); color:#fff5e1;
+  transition:margin-left .3s ease; padding:0 18px; box-sizing:border-box;
 }
-
-.sidebar-collapsed {
-  width: 0;
-  padding: 0;
-  overflow: hidden;
-  border-right: none;
-  transform: translateX(-100%);
-}
-
-.sidebar-header {
-  padding: 16px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 1px solid #eeeeee;
-  background-color: #212121;
-  color: #ffffff;
-}
-
-.sidebar-header h1 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sidebar-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  cursor: pointer;
-  background-color: rgba(255, 255, 255, 0.1);
-  transition: all 0.3s;
-  color: #ffffff;
-}
-
-.sidebar-toggle:hover {
-  background-color: rgba(255, 255, 255, 0.2);
-}
-
-.sidebar-content {
-  flex: 1;
-  /* 移除内容区域的滚动条 */
-  overflow-y: hidden;
-}
-
-/* 主菜单样式 */
-.main-menu {
-  padding: 16px 12px;
-}
-
-/* 新会话按钮样式 - 简约风格 */
-.chat-button {
-  display: inline-flex;
-  align-items: center;
-  padding: 10px 16px; /* 从8px 14px增加到10px 16px */
-  margin-bottom: 10px; /* 从8px增加到10px */
-  border: none; /* 移除边框 */
-  border-radius: 10px; /* pill shape */
-  color: #1f1f1f;
-  font-size: 15px; /* 从14px增加到15px */
-  font-family: sans-serif;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  gap: 10px; /* 从8px增加到10px */
-  width: 100%;
-}
-
-/* 三种不同颜色的按钮背景 */
-.chat-button-1 {
-  background-color: rgb(70, 158, 180);
-  color: white; /* 按钮文字改为白色，更易读 */
-}
-
-.chat-button-2 {
-  background-color: rgb(135, 207, 164);
-  color: #333333; /* 浅色背景配深色文字 */
-}
-
-.chat-button-3 {
-  background-color: rgb(254, 232, 154);
-  color: #333333; /* 浅色背景配深色文字 */
-}
-
-.chat-button:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-  filter: brightness(1.05);
-}
-
-.menu-item {
-  display: flex;
-  align-items: center;
-  padding: 14px 16px; /* 从12px 14px增加到14px 16px */
-  cursor: pointer;
-  transition: all 0.3s;
-  font-size: 15px; /* 从14px增加到15px */
-  color: #333333;
-  border-left: 3px solid transparent;
-}
-
-.menu-item:hover {
-  background-color: #f5f5f5;
-  border-left-color: #212121;
-}
-
-.menu-icon {
-  font-size: 20px; /* 从18px增加到20px */
-  margin-right: 12px;
-}
-
-.menu-text {
-  flex: 1;
-}
-
-.history-title {
-  font-weight: 500;
-  color: #212121;
-  margin-top: 18px; /* 从16px增加到18px */
-  border-top: 1px solid #eeeeee;
-  padding-top: 18px; /* 从16px增加到18px */
-}
-
-/* 子菜单样式 */
-.submenu {
-  margin-top: 4px;
-  /* 仅保留历史会话列表的滚动条 */
-  max-height: calc(100vh - 350px);
-  overflow-y: auto;
-}
-
-.submenu-item {
-  display: flex;
-  align-items: center;
-  padding: 12px 16px 12px 26px; /* 从10px 14px 10px 24px增加 */
-  cursor: pointer;
-  transition: background-color 0.3s;
-  font-size: 14px; /* 从13px增加到14px */
-  color: #424242;
-  border-left: 2px solid transparent;
-  margin-bottom: 2px;
-  border-radius: 4px;
-}
-
-.submenu-item:hover {
-  background-color: #f5f5f5;
-}
-
-.submenu-item.active {
-  background-color: #f0f0f0;
-  border-left-color: #424242;
-}
-
-.sidebar-footer {
-  padding: 16px;
-  border-top: 1px solid #eeeeee;
-  position: relative;
-}
-
-.user-panel {
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  padding: 10px; /* 从8px增加到10px */
-  border-radius: 8px;
-  transition: all 0.3s;
-}
-
-.user-panel:hover {
-  background-color: #f5f5f5;
-}
-
-.user-emoji {
-  font-size: 20px; /* 从18px增加到20px */
-  background-color: #f0f0f0;
-  border-radius: 50%;
-  height: 40px; /* 从36px增加到40px */
-  width: 40px; /* 从36px增加到40px */
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.user-info {
-  margin-left: 12px;
-  flex: 1;
-}
-
-.username {
-  font-size: 15px; /* 从14px增加到15px */
-  line-height: 1.2;
-  color: #212121;
-  font-weight: 500;
-}
-
-.user-status {
-  font-size: 13px; /* 从12px增加到13px */
-  color: #616161;
-  display: flex;
-  align-items: center;
-  margin-top: 4px;
-}
-
-.status-dot {
-  width: 8px;
-  height: 8px;
-  background-color: #424242;
-  border-radius: 50%;
-  margin-right: 4px;
-  display: inline-block;
-}
-
-/* 用户菜单 */
-.user-menu {
-  position: absolute;
-  bottom: 70px;
-  left: 16px;
-  right: 16px;
-  background-color: #ffffff;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
-  z-index: 10;
-  border: 1px solid #eeeeee;
-}
-
-.user-menu-item {
-  display: flex;
-  align-items: center;
-  padding: 14px 18px; /* 从12px 16px增加到14px 18px */
-  cursor: pointer;
-  transition: background-color 0.3s;
-  color: #212121;
-  font-size: 15px; /* 添加字体大小 */
-}
-
-.user-menu-item:hover {
-  background-color: #f5f5f5;
-}
-
-.user-menu-item .el-icon {
-  margin-right: 8px;
-  font-size: 16px;
-  color: #424242;
-}
-
-/* 会话项样式 */
-.session-title {
-  margin-left: 8px;
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.session-actions {
-  display: none;
-  margin-left: 8px;
-  color: #616161;
-}
-
-.submenu-item:hover .session-actions {
-  display: block;
-}
-
-.no-sessions {
-  padding: 10px 20px 10px 24px;
-  color: #9e9e9e;
-  font-size: 13px;
-  font-style: italic;
-}
-
-/* 会话类型Emoji样式 */
-.session-type-emoji {
-  font-size: 18px; /* 从16px增加到18px */
-}
-
-/* 自定义滚动条样式 */
-.submenu::-webkit-scrollbar {
-  width: 8px; /* 从6px增加到8px */
-}
-
-.submenu::-webkit-scrollbar-track {
-  background: #f9f9f9;
-  border-radius: 4px; /* 从3px增加到4px */
-}
-
-.submenu::-webkit-scrollbar-thumb {
-  background: #e0e0e0;
-  border-radius: 4px; /* 从3px增加到4px */
-}
-
-.submenu::-webkit-scrollbar-thumb:hover {
-  background: #d0d0d0;
-}
-
-/* El-dropdown样式覆盖 */
-:deep(.el-dropdown-menu) {
-  background-color: #ffffff;
-  border: 1px solid #eeeeee;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-
-:deep(.el-dropdown-menu__item) {
-  color: #212121;
-}
-
-:deep(.el-dropdown-menu__item:hover) {
-  background-color: #f5f5f5;
-  color: #000000;
-}
-
-:deep(.el-button--primary) {
-  background-color: #212121;
-  border-color: #212121;
-}
-
-:deep(.el-button--primary:hover) {
-  background-color: #424242;
-  border-color: #424242;
-}
-
-/* 适配侧边栏折叠状态 */
-.sidebar-collapsed .menu-text,
-.sidebar-collapsed .session-title,
-.sidebar-collapsed .user-info,
-.sidebar-collapsed .text {
-  display: none;
-}
-
-.sidebar-collapsed .submenu-item {
-  padding: 10px 0;
-  justify-content: center;
-}
-
-.sidebar-collapsed .menu-item {
-  padding: 12px 0;
-  justify-content: center;
-}
-
-.sidebar-collapsed .menu-icon {
-  margin-right: 0;
-}
-
-.sidebar-collapsed .user-panel {
-  justify-content: center;
-}
-
-.sidebar-collapsed .chat-button {
-  padding: 8px 0;
-  justify-content: center;
-}
-
-.sidebar-collapsed .chat-button .icon {
-  margin-right: 0;
-}
-
-.custom-message-box {
-  border-radius: 18px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.10);
-  background-color: rgba(255, 255, 255, 0.92);
-  font-family: 'SimSun', '宋体', serif;
-}
-.custom-confirm-button {
-  border-radius: 50px;
-  background: #111;
-  border: none;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 1px;
-  transition: 0.3s;
-  color: #fff;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.10);
-}
-.custom-confirm-button:hover {
-  background: #444;
-  color: #fff;
-}
-.custom-cancel-button {
-  border-radius: 50px;
-  background: #e0e0e0;
-  border: none;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 1px;
-  transition: 0.3s;
-  color: #222;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.10);
-}
-.custom-cancel-button:hover {
-  background: #ccc;
-  color: #000;
-}
-
-/* 响应式设计 - 媒体查询 */
-@media (max-width: 768px) {
-  .sidebar {
-    position: fixed;
-    left: 0;
-    top: 0;
-    z-index: 1000;
-    width: 280px;
-  }
-  
-  .sidebar-collapsed {
-    width: 0;
-    transform: translateX(-100%);
-    border-right: none;
-  }
-  
-  .sidebar-collapsed .sidebar-content,
-  .sidebar-collapsed .sidebar-footer,
-  .sidebar-collapsed .sidebar-header h1 {
-    opacity: 0;
-  }
-  
-  .sidebar-collapsed .sidebar-toggle {
-    opacity: 0;
-    visibility: hidden;
-  }
-}
-
-@media (max-width: 480px) {
-  .chat-button {
-    font-size: 14px;
-    padding: 8px 12px;
-  }
-  
-  .sidebar-header h1 {
-    font-size: 16px;
-  }
-  
-  .menu-item, .submenu-item {
-    padding: 10px 12px;
-  }
-  
-  .user-panel {
-    padding: 8px;
-  }
-}
+.sidebar-collapsed {margin-left:-254px; pointer-events:none}
+.sidebar-header,.user-panel,.chat-button,.submenu-item,.user-menu-item,.history-title {display:flex;align-items:center;gap:12px}
+.sidebar-header {padding:30px 3px 36px}
+.mark {width:36px;height:36px;border:1px solid #efcf99;border-radius:5px}
+h1 {margin:0;font:600 23px/1.4 var(--song);letter-spacing:3px}
+button {border:0;padding:0;font:inherit;color:inherit;cursor:pointer;background:transparent;text-align:left}
+button:focus-visible,.submenu-item:focus-within {outline:2px solid #f1d9a5;outline-offset:2px}
+.sidebar-toggle,.add {margin-left:auto}
+.sidebar-toggle {display:grid;place-items:center;width:28px;height:32px;color:#edd1ac}
+.sidebar-content {min-height:0;flex:1;overflow:auto;scrollbar-width:thin;scrollbar-color:#f3deb640 transparent}
+.main-menu {display:grid;gap:5px}
+.chat-button,.submenu-item {border-radius:5px;padding:0 14px;min-height:44px;transition:background .2s ease;font-size:15px}
+.chat-button {letter-spacing:1px}
+.el-icon {font-size:18px;flex:none}
+.add {font-size:14px;opacity:.75}
+.chat-button:hover,.submenu-item:hover,.submenu-item.active,.submenu-item:focus-within {background:#ffedc821}
+.guide {background:#f4dfb8;color:#72211b;margin-bottom:7px;font-weight:600;height:47px}
+.guide:hover {background:#ffeecf}
+.history-title {margin:27px 12px 12px;color:#e4b996;font-size:12px;letter-spacing:2px}
+.history-title:after {content:"";height:1px;background:#efd4ae47;flex:1}
+.submenu-item {font-size:14px;cursor:pointer;margin:3px 0;color:#f8e4cc;min-height:40px}
+.submenu-item .el-icon {font-size:16px;color:#e6bd94}
+.session-title,.username {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.session-actions {display:flex;align-items:center}
+.no-sessions {padding:10px 12px;font-size:13px;color:#e2bfa5}
+.sidebar-footer {border-top:1px solid #edce9844;padding:20px 6px}
+.user-panel {position:relative;cursor:pointer}
+.portrait {display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:#eed5ae;color:#762520;font:600 18px var(--song)}
+.user-info {min-width:0;font-size:15px}
+.user-status {font-size:12px;color:#e2c4a4;margin-top:3px}
+.status-dot {display:inline-block;border-radius:50%;width:6px;height:6px;background:#a8c9a7;margin-right:3px}
+.user-menu {position:absolute;bottom:calc(100% + 12px);padding:15px;background:#fff9ec;color:#782921;box-shadow:0 8px 28px #44171338;width:100%;border-radius:6px;font-size:14px}
+@media(max-width:768px){.sidebar {position:absolute;inset:0 auto 0 0}.sidebar:not(.sidebar-collapsed){box-shadow:0 0 0 100vw #27130955}}
 </style>

@@ -14,12 +14,12 @@
       @logout="handleLogout"
     />
 
-    <!-- 添加恢复侧边栏按钮 -->
-    <div v-if="sidebarCollapsed" class="restore-sidebar-btn" @click="restoreSidebar">
+    <button v-if="!sidebarCollapsed" class="veil" aria-label="收起侧栏" @click="toggleSidebar" />
+    <button aria-label="展开侧栏" v-if="sidebarCollapsed" class="restore-sidebar-btn" @click="restoreSidebar">
       <el-icon :size="18">
         <Expand />
       </el-icon>
-    </div>
+    </button>
 
     <!-- 主对话组件 -->
     <ChatMain 
@@ -34,7 +34,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { chatApi } from '../services/api'
@@ -47,7 +47,13 @@ const router = useRouter()
 const chatMainRef = ref(null)
 const currentSessionId = ref(null)
 const chatSessions = ref([])
-const sidebarCollapsed = ref(false)
+const narrow = matchMedia('(max-width: 768px)')
+const sidebarCollapsed = ref(narrow.matches)
+function resizeSidebar(event) {
+  sidebarCollapsed.value = event.matches
+}
+narrow.addEventListener('change', resizeSidebar)
+onUnmounted(() => narrow.removeEventListener('change', resizeSidebar))
 
 // 计算当前会话类型
 const currentSessionType = computed(() => {
@@ -68,10 +74,13 @@ const restoreSidebar = () => {
 
 // 处理会话切换
 const handleSessionSwitch = async (sessionId) => {
+  if (narrow.matches) sidebarCollapsed.value = true
+  if (currentSessionType.value === 4) return
+  chatMainRef.value.loadMessages([])
   try {
     const response = await chatApi.getSession(sessionId)
     
-    if (response.data && response.data.data) {
+    if (currentSessionId.value === sessionId && response.data?.data) {
       const sessionData = response.data.data
       
       // 加载消息到主组件
@@ -100,6 +109,7 @@ const handleSessionCreated = (newSession) => {
   
   // 将当前会话ID设置为新会话ID
   currentSessionId.value = newSession.id
+  if (narrow.matches) sidebarCollapsed.value = true
   
   // 清空消息列表
   chatMainRef.value.loadMessages([])
@@ -147,31 +157,6 @@ const loadChatSessions = async () => {
   }
 }
 
-// 获取最近的聊天会话
-const fetchLatestSession = async () => {
-  try {
-    const response = await chatApi.getSessions()
-    if (response.data && response.data.data && response.data.data.length > 0) {
-      // 获取最新的会话
-      const latestSession = response.data.data[0]
-      currentSessionId.value = latestSession.id
-      
-      // 获取会话的消息历史
-      const sessionDetail = await chatApi.getSession(latestSession.id)
-      if (sessionDetail.data && sessionDetail.data.data && sessionDetail.data.data.messages) {
-        // 加载消息到主组件
-        chatMainRef.value.loadMessages(sessionDetail.data.data.messages)
-      }
-    } else {
-      // 没有会话，将在发送第一条消息时创建
-      currentSessionId.value = null
-    }
-  } catch (error) {
-    console.error('获取聊天会话失败:', error)
-    ElMessage.error('获取聊天历史失败')
-  }
-}
-
 // 退出登录
 const handleLogout = () => {
   localStorage.removeItem('token')
@@ -191,51 +176,21 @@ onMounted(async () => {
   await loadChatSessions()
   
   // 加载最近的聊天会话
-  await fetchLatestSession()
+  if (!currentSessionId.value && chatSessions.value.length) {
+    currentSessionId.value = chatSessions.value[0].id
+    await handleSessionSwitch(currentSessionId.value)
+  }
 })
 </script>
 
 <style scoped>
-.web-container {
-  display: flex;
-  height: 100vh;
-  width: 100%;
-  overflow: hidden;
-  position: fixed;
-  background-color: #f5f7fa;
-}
-
-/* 恢复侧边栏按钮样式 */
-.restore-sidebar-btn {
-  position: fixed;
-  top: 20px;
-  left: 20px;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background-color: #212121;
-  color: #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  z-index: 1001; /* 确保按钮在最上层 */
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
-  transition: all 0.3s ease;
-}
-
-.restore-sidebar-btn:hover {
-  background-color: #424242;
-  transform: translateY(-2px);
-  box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
-}
-
-@media (max-width: 768px) {
-  .restore-sidebar-btn {
-    top: 15px;
-    left: 15px;
-    width: 36px;
-    height: 36px;
-  }
-}
+.web-container {display:flex;inset:0;position:fixed;height:100dvh;overflow:hidden;color:#3c2d25;background:radial-gradient(ellipse at 45% 30%,#fffcf5,#faf5eb 65%,#f6eee1);--el-color-primary:var(--cinnabar)}
+.web-container :deep(*) {box-sizing:border-box}
+.web-container :deep(.mode-title) {display:flex;align-items:center;flex:none;height:72px;margin:0;padding:0 32px;font:600 20px/1.5 var(--song);letter-spacing:2px;border-bottom:1px solid #ddcaae}
+.web-container :deep(.mode-title.collapsed) {padding-left:70px}
+.web-container :deep(.mode-title span) {color:#85694c;padding-left:15px;margin-left:14px;border-left:1px solid #d3b991;font:14px/1.3 var(--song);letter-spacing:1px}
+.restore-sidebar-btn {position:fixed;top:17px;left:18px;display:grid;place-items:center;width:38px;height:38px;border:1px solid #d6bd97;border-radius:5px;cursor:pointer;color:var(--cinnabar);background:#fffaf0;z-index:9}
+.restore-sidebar-btn:hover {background:#f3e6d3}
+.veil {display:none}
+@media(max-width:768px){.veil {display:block;position:fixed;inset:0;border:0;background:transparent;z-index:999}.web-container :deep(.mode-title) {font-size:18px;padding-right:8px}}
 </style>
