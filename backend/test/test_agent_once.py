@@ -21,7 +21,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
     async def test_greet_and_clarify(self):
         for name in ('greet', 'clarify'):
             self.assertTrue((await self.ask(dict(CALL, name=name, arguments={})))['gaps'])
-            self.emit.assert_not_awaited()
+            self.emit.assert_awaited_once_with('decision.finished', {'name': name})
 
     async def test_grounding_and_call_id(self):
         result = await self.ask()
@@ -31,7 +31,8 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evidence['checked_at'], '2026-12-02')
         self.assertEqual(evidence['locator'], 'L52-L53')
         self.assertEqual(self.model.messages[-1]['tool_call_id'], 'original')
-        self.assertEqual(self.emit.await_count, 2)
+        self.assertEqual([c.args[0] for c in self.emit.await_args_list],
+                         ['decision.finished', 'tool.started', 'tool.finished', 'answer.started', 'answer.validated'])
 
     async def test_empty(self):
         result = await self.ask(dict(CALL, arguments={'query': 'xyzzzzxyz'}))

@@ -111,8 +111,6 @@ export const chatApi = {
         headers: {
           'Content-Type': 'application/json',
           'Authorization': token ? `Bearer ${token}` : '',
-          'Cache-Control': 'no-cache',
-          'X-Requested-With': 'XMLHttpRequest',
           'Accept': 'text/event-stream'
         },
         body: JSON.stringify({ content, model }),

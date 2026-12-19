@@ -177,7 +177,8 @@ onMounted(async () => {
   
   // 加载最近的聊天会话
   if (!currentSessionId.value && chatSessions.value.length) {
-    currentSessionId.value = chatSessions.value[0].id
+    const sid = router.currentRoute.value.query.sid
+    currentSessionId.value = chatSessions.value.find(s => String(s.id) === sid)?.id ?? chatSessions.value[0].id
     await handleSessionSwitch(currentSessionId.value)
   }
 })

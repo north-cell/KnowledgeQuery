@@ -95,7 +95,11 @@ class RunService:
         with self.db() as db:
             run = owned(db, uid, rid)
             message = db.get(ChatMessage, run.assistant_message_id) if run.assistant_message_id else None
-            return dict(**summary(run), session_id=run.session_id, error_code=run.error_code,
+            question = db.get(ChatMessage, run.user_message_id)
+            return dict(**summary(run), question=question.content, model=run.model,
+                        started_at=run.started_at.isoformat() + 'Z',
+                        ended_at=run.ended_at.isoformat() + 'Z' if run.ended_at else None,
+                        session_id=run.session_id, error_code=run.error_code,
                         content=message.content if message else None, evidence=sources(db,rid),
                         usage=run.usage_json, **(run.answer_json or dict(claims=[], gaps=[])))
 

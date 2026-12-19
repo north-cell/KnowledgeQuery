@@ -24,6 +24,12 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/agent/runs/:rid',
+    name: 'Execution',
+    component: () => import('../views/Execution.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/user-agreement',
     name: 'UserAgreement',
     component: () => import('../views/UserAgreement.vue')

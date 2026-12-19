@@ -171,6 +171,10 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                 events = (await client.get(url+'/events?after=2')).text
                 self.assertTrue(events.startswith('id: 3\n'))
                 self.assertIn('event: run.completed',events)
+                self.assertIn('event: answer.started', events)
+                self.assertIn('event: answer.validated', events)
+                self.assertIn('"created_at":', events)
+                self.assertEqual(detail['question'], '司母戊鼎有多重？')
                 messages = (await client.get(chat)).json()['data']['messages']
                 self.assertEqual(messages[-1]['run_id'], rid)
                 self.assertEqual(messages[-1]['evidence'],detail['evidence'])

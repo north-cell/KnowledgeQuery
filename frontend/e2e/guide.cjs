@@ -44,7 +44,7 @@ async function exercise(browser, scene) {
     const json = (data, status = 200) => route.fulfill({ json: data, status })
     const chat = data => json({ code: 200, data })
     const stream = body => route.fulfill({ contentType: 'text/event-stream', body })
-    if (url.origin === origin && p === '/chat') return route.fulfill({ path: path.join(dist, 'index.html') })
+    if (url.origin === origin && (p === '/chat' || p === '/agent/runs/1')) return route.fulfill({ path: path.join(dist, 'index.html') })
     if (url.origin === origin && (p.startsWith('/assets/') || ['/palace.webp','/seal.svg'].includes(p))) return route.fulfill({ path: path.join(dist, p) })
     if (p === '/chat/sessions') return chat(scene === 'legacy' ? sessions.slice(1) : sessions)
     const sid = Number(p.split('/')[3])
@@ -60,7 +60,7 @@ async function exercise(browser, scene) {
     if (p === '/agent/sessions/4/runs') {
       const { content } = request.postDataJSON()
       const run_id = String(++rid)
-      runs[run_id] = { run_id, status: 'running', evidence: [], content: '', claims: [], gaps: [] }
+      runs[run_id] = { run_id, question:content, session_id:4, model:'demo', status: 'running', evidence: [], content: '', claims: [], gaps: [] }
       messages.push({ id: messages.length + 1, is_user: true, content, run_id, status: 'running' })
       return json({ run_id, status: 'queued' }, 202)
     }
@@ -71,25 +71,26 @@ async function exercise(browser, scene) {
       return json(run)
     }
     if (!p.endsWith('/events')) return json(run)
-    const frames = [['run.started', {}], ['tool.started', { name: 'search_docs' }]]
+    const frames = [['run.started', {}], ['decision.finished',{name:'search_docs'}], ['tool.started', { name: 'search_docs' }]]
     const after = Number(url.searchParams.get('after'))
     if (after) await pause(500)
-    if (after && run.status === 'running' && !(scene === 'stop' && rid === 2)) {
+    if ((after || run.status === 'completed') && run.status !== 'cancelled' && !(scene === 'stop' && rid === 2)) {
       const hit = scene !== 'empty'
       run.status = user.status = 'completed'
       run.evidence = hit ? evidence : []
       run.content = hit ? '资料记载其重量为 832.84 千克。[E1]' : '资料不足，未找到相关记录。'
       if (hit) run.claims.push({ text: run.content.split('[')[0], refs: ['E1'] })
       else run.gaps.push(run.content)
-      messages.push({ ...run, is_user: false, id: messages.length + 1 })
+      if (!messages.some(m=>!m.is_user && m.run_id===run.run_id)) messages.push({ ...run, is_user: false, id: messages.length + 1 })
       frames.push(['tool.finished', { name: 'search_docs', status: hit ? 'ok' : 'empty', hits: +hit }],
+        ...(hit ? [['answer.started',{}],['answer.validated',{hits:1}]] : []),
         ['evidence.ready', { evidence: run.evidence }], ['answer.delta', { text: run.content }], ['run.completed', {}])
     }
     if (run.status === 'cancelled') frames.push(['run.cancelled', {}])
     return stream(frames.map(([type, payload], i) => {
       const seq = i + 1
       return 'id: ' + seq + '\nevent: ' + type + '\ndata: ' +
-        JSON.stringify({ v: 1, seq, run_id: run.run_id, type, payload }) + '\n\n'
+        JSON.stringify({ v: 1, seq, created_at:new Date(1797303600000+i*364).toISOString(), run_id: run.run_id, type, payload }) + '\n\n'
     }).slice(after).join('') || ': heartbeat\n\n')
   })
   const send = async text => {
@@ -125,7 +126,21 @@ async function exercise(browser, scene) {
       assert.deepEqual(streams, [1, 2, 3])
     } else {
       await send(scene === 'empty' ? '这件藏品昨天有多少人参观？' : '司母戊鼎有多重？')
-      if (scene === 'empty') {
+      if (scene === 'execution') {
+        await page.getByRole('link',{name:/执行过程/}).click()
+        await page.getByText('调用工具 · search_docs').waitFor()
+        await page.getByText('最终回答').waitFor()
+        await page.reload()
+        await page.getByText('search_docs · 命中 1 条资料').waitFor()
+        await page.getByText('最终回答').waitFor()
+        for (const width of [1440,390]) {
+          await page.setViewportSize({width,height:900})
+          assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+          await page.screenshot({path:path.join(out,'execution-'+width+'.png'),fullPage:true})
+        }
+        await page.getByText('返回导览',{exact:false}).click()
+        await source.waitFor()
+      } else if (scene === 'empty') {
         await page.getByText(/资料不足/).first().waitFor()
       } else {
         await open()
@@ -175,7 +190,7 @@ async function main() {
   fs.mkdirSync(out, { recursive: true })
   const browser = await chromium.launch({ channel: 'msedge' })
   try {
-    for (const scene of process.argv.length > 2 ? process.argv.slice(2) : ['legacy', 'ding', 'empty', 'stop']) {
+    for (const scene of process.argv.length > 2 ? process.argv.slice(2) : ['legacy', 'ding', 'empty', 'stop', 'execution']) {
       await exercise(browser, scene)
     }
   } finally {

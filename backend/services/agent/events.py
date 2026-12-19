@@ -11,13 +11,18 @@ TTL = timedelta(hours=24)
 
 def append(db, run, kind, payload):
     run.last_seq += 1
+    # MySQL DATETIME in the original schema stores whole seconds.
+    now = datetime.now(timezone.utc)
     db.add(Event(run_id=run.id, seq=run.last_seq, type=kind,
-                 payload_json=payload, created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+                 payload_json={**payload, '_at': now.isoformat(timespec='milliseconds')},
+                 created_at=now.replace(tzinfo=None)))
 
 
 def public(event):
-    return dict(v=1, run_id=event.run_id, seq=event.seq, type=event.type,
-                payload=event.payload_json)
+    payload = event.payload_json.copy()
+    at = payload.pop('_at', event.created_at.isoformat() + 'Z')
+    return dict(created_at=at, v=1, run_id=event.run_id, seq=event.seq, type=event.type,
+                payload=payload)
 
 
 async def stream(service, uid, rid, after, batch):

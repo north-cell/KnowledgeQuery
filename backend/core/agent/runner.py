@@ -32,6 +32,7 @@ def _validate_call(raw):
 async def run_once(content, model, context, emit):
     messages = [{'role': 'user', 'content': content}]
     call = await _generate(model.decide, messages, TOOLS, _validate_call, context, 'invalid_decision')
+    await emit('decision.finished', {'name': call.name})
     response = dict(claims=[], gaps=[], evidence=[], decision_mode=model.decision_mode)
     if call.name != 'search_docs':
         response['gaps'] = ['你好！想了解哪件藏品？' if call.name == 'greet' else '请补充藏品名称或想了解的主题。']
@@ -61,14 +62,17 @@ async def run_once(content, model, context, emit):
             raise ValueError('unknown reference')
         return answer
 
+    await emit('answer.started', {})
     try:
         answer = await _generate(model.answer, messages, evidence, validate, context, 'invalid_answer')
     except AgentError as exc:
         if exc.code != 'invalid_answer':
             raise
+        await emit('answer.rejected', {})
         return dict(response, gaps=['资料不足，未能核验回答。'])
     # Only the fixed gap notice can be displayed without a citation.
     claims = [claim.model_dump() for claim in answer.claims]
     used = {ref for claim in answer.claims for ref in claim.refs}
+    await emit('answer.validated', {'hits': len(used)})
     return dict(response, claims=claims, gaps=['资料不足，未找到相关依据。'] if answer.gaps or not claims else [],
                 evidence=[item for item in evidence if item['ref'] in used])
