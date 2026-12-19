@@ -42,6 +42,7 @@ export function useAgentRun(sid, updated) {
             const {type, payload} = event
             run.firstStatusMs ??= Math.round(performance.now() - start)
             run.step = type
+            run.stepPayload = payload
             if (type === 'tool.finished') run.tool = payload.status
             if (type === 'evidence.ready') run.evidence = payload.evidence
             if (type === 'answer.delta') {
@@ -59,7 +60,7 @@ export function useAgentRun(sid, updated) {
       } catch {
         if (run.closed || signal.aborted) return
         if (++failures >= 4) {
-          error.value = '连接中断，请重新加载导览。'
+          error.value = '连接中断，请重新加载会话。'
           return
         }
       }
@@ -80,7 +81,7 @@ export function useAgentRun(sid, updated) {
       const last = messages.value.at(-1)
       if (last?.is_user && pending(last.status)) return follow({run_id:last.run_id,status:last.status})
       busy.value = false
-    } catch { error.value = '无法加载导览，请重试。' }
+    } catch { error.value = '无法加载会话，请重试。' }
   }
 
   async function send(content) {
@@ -94,7 +95,9 @@ export function useAgentRun(sid, updated) {
       const {data} = await agentApi.create(sid,content,id)
       follow(data,start)
     } catch (e) {
-      error.value = e.response?.status === 409 ? '已有导览正在进行，请重新加载。' : '提交未确认，请重新加载后查看。'
+      error.value = e.response?.data?.error?.code === 'documents_required'
+        ? '请先上传文件，再重新提问。'
+        : e.response?.status === 409 ? '已有问答正在进行，请重新加载。' : '提交未确认，请重新加载后查看。'
     }
   }
 

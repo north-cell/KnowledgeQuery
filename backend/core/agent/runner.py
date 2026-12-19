@@ -35,7 +35,7 @@ async def run_once(content, model, context, emit):
     await emit('decision.finished', {'name': call.name})
     response = dict(claims=[], gaps=[], evidence=[], decision_mode=model.decision_mode)
     if call.name != 'search_docs':
-        response['gaps'] = ['你好！想了解哪件藏品？' if call.name == 'greet' else '请补充藏品名称或想了解的主题。']
+        response['gaps'] = ['你好！想了解文档中的什么内容？' if call.name == 'greet' else '请补充文档中的主题或具体问题。']
         return response
 
     await emit('tool.started', {'name': call.name})

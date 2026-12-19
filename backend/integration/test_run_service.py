@@ -6,7 +6,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from core.databases import engine, ChatSession, ChatMessage
 from core.databases.migrate_agent import migrate
-from core.databases.agent import Run, Event, Evidence
+from core.databases.agent import Run, Event, Evidence, Document
+from core.rag.documents import parse_document
 from services.agent import RunService, RunError
 
 
@@ -24,7 +25,7 @@ class Runs(unittest.IsolatedAsyncioTestCase):
         migrate(cls.engine)
         with cls.db.begin() as db:
             db.add(ChatSession(type=1, user_id=1, title='保留'))
-        for table in (Evidence, Event, Run):
+        for table in (Evidence, Event, Run, Document):
             table.__table__.drop(cls.engine)
         with cls.engine.begin() as conn:
             conn.execute(text('DELETE FROM agent_schema_versions'))
@@ -46,6 +47,8 @@ class Runs(unittest.IsolatedAsyncioTestCase):
             db.add(s)
             db.flush()
             self.sid = s.id
+        source = parse_document('实验记录.txt', '月桂项目预算为54321元。'.encode())
+        self.document = self.service.add_document(1, self.sid, source, 33)
 
     async def test_duplicate_owner_and_cancel(self):
         service = self.service
@@ -66,6 +69,91 @@ class Runs(unittest.IsolatedAsyncioTestCase):
         with self.db() as db:
             self.assertEqual(db.query(ChatMessage).filter_by(session_id=self.sid).count(),1)
 
+    async def test_legacy_modes_traced_stream_and_history(self):
+        from main import app
+        from core.auth.jwt import TokenData, get_current_user
+        from core.databases import get_db
+        from core.llm import ai_llm
+        from services.agent import service
+        from httpx import AsyncClient, ASGITransport
+        import json
+
+        def isolated():
+            with self.db() as db:
+                yield db
+
+        app.dependency_overrides[get_db] = isolated
+        app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=1)
+        self.addCleanup(app.dependency_overrides.clear)
+        with patch.object(service,'db',self.db):
+            async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test') as client:
+                for mode, method, tool in [
+                    (1,'get_streaming_response',None),
+                    (2,'get_kb_streaming_response','milvus.search'),
+                    (3,'get_kg_streaming_response','neo4j.query'),
+                ]:
+                    async def fake(messages, model=None, trace=None):
+                        self.assertEqual(messages[-1]['content'],'问题')
+                        self.assertEqual(model,'deepseek-flash')
+                        if tool:
+                            await trace('tool.started',name=tool)
+                            await trace('tool.finished',name=tool,status='ok',hits=2)
+                        await trace('answer.started')
+                        yield '测试\n\n'
+                        yield '回答'
+                    with self.db.begin() as db:
+                        session = ChatSession(user_id=1,type=mode,title='新对话')
+                        db.add(session)
+                        db.flush()
+                        sid = session.id
+                    chat_url = f'/v1/api/chat/sessions/{sid}'
+                    with patch.object(ai_llm,method,fake):
+                        response = await client.post(chat_url+'/stream?trace=true',
+                            json={'content':'问题','model':'deepseek-flash'})
+                    self.assertEqual(response.status_code,200,response.text)
+                    rid = response.headers['X-Run-ID']
+                    frames = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+                    self.assertEqual(''.join(e['payload']['text'] for e in frames if e['type']=='answer.delta'),'测试\n\n回答')
+                    self.assertEqual(frames[-1]['type'],'run.completed')
+                    if tool:
+                        self.assertIn(tool,[e['payload'].get('name') for e in frames])
+                    detail = (await client.get('/v1/api/agent/runs/'+rid)).json()
+                    self.assertEqual(detail['session_type'],mode)
+                    self.assertEqual(detail['content'],'测试\n\n回答')
+                    messages = (await client.get(chat_url)).json()['data']['messages']
+                    self.assertEqual(len(messages),2)
+                    self.assertEqual(messages[-1]['run_id'],rid)
+                    app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=2)
+                    self.assertEqual((await client.get('/v1/api/agent/runs/'+rid)).status_code,404)
+                    app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=1)
+
+    async def test_legacy_cancel_keeps_partial_text(self):
+        from core.llm import ai_llm
+        with self.db.begin() as db:
+            session = ChatSession(user_id=1,type=1)
+            db.add(session)
+            db.flush()
+            sid = session.id
+        started = asyncio.Event()
+
+        async def fake(messages, model=None, trace=None):
+            await trace('answer.started')
+            yield '已经输出的内容'
+            started.set()
+            await asyncio.sleep(60)
+
+        with patch.object(ai_llm,'get_streaming_response',fake):
+            rid = self.service.create(1,sid,'问题','partial','demo',legacy=True)['run_id']
+            task = self.service.tasks[rid]
+            await asyncio.wait_for(started.wait(),2)
+            self.assertEqual(self.service.cancel(1,rid)['status'],'cancelled')
+            await asyncio.gather(task,return_exceptions=True)
+        self.assertTrue(task.cancelled())
+        self.assertIn('已经输出的内容',self.service.detail(1,rid)['content'])
+        events,done = self.service.read(1,rid,0)
+        self.assertTrue(done)
+        self.assertEqual(events[-1]['type'],'run.cancelled')
+
     async def test_complete_replay_delete(self):
         service = self.service
         async def fake(content, model, context, emit):
@@ -85,6 +173,7 @@ class Runs(unittest.IsolatedAsyncioTestCase):
         with self.db() as db:
             for table in (Evidence,Event):
                 self.assertFalse(db.query(table).filter_by(run_id=rid).count())
+            self.assertFalse(db.query(Document).filter_by(session_id=self.sid).count())
 
 
     async def test_failed_commit_leaves_no_partial_answer(self):
@@ -158,8 +247,28 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await client.post(chat+path,json={'content':'hi'})).status_code,409)
             self.assertEqual((await client.post('/chat/sessions',json={'type':5})).status_code,422)
             with patch.object(service,'db',self.db), patch.object(settings,'AGENT_DEMO',True):
+                docs_url = f'/agent/sessions/{self.sid}/documents'
+                listed = (await client.get(docs_url)).json()
+                self.assertEqual(len(listed), 1)
+                self.assertNotIn('chunks_json', listed[0])
+                self.assertEqual((await client.delete(docs_url + '/' + listed[0]['id'])).status_code, 204)
+                empty = await client.post(f'/agent/sessions/{self.sid}/runs',
+                    json=dict(content='司母戊鼎有多重？',client_request_id='empty'))
+                self.assertEqual(empty.json()['error']['code'], 'documents_required')
+                upload = await client.post(docs_url, files={'file':('会议纪要.txt', '青松计划预算为67890元。'.encode(), 'text/plain')})
+                self.assertEqual(upload.status_code,201,upload.text)
+                document_id = upload.json()['id']
+                duplicate = await client.post(docs_url, files={'file':('另存.txt', '青松计划预算为67890元。'.encode(), 'text/plain')})
+                self.assertEqual(duplicate.json()['error']['code'], 'duplicate_document')
+                bad = await client.post(docs_url, files={'file':('坏文件.pdf', b'not pdf', 'application/pdf')})
+                self.assertEqual(bad.status_code,422)
+                app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=2)
+                self.assertEqual((await client.get(docs_url)).status_code,404)
+                self.assertEqual((await client.delete(docs_url+'/'+document_id)).status_code,404)
+                self.assertEqual((await client.post(docs_url,files={'file':('x.txt',b'abc','text/plain')})).status_code,404)
+                app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=1)
                 created = await client.post(f'/agent/sessions/{self.sid}/runs',
-                    json=dict(content='司母戊鼎有多重？',client_request_id='test'))
+                    json=dict(content='青松计划预算是多少？',client_request_id='test'))
                 self.assertEqual(created.status_code,202)
                 rid = created.json()['run_id']
                 if rid in service.tasks:
@@ -167,22 +276,30 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                 url = '/agent/runs/'+rid
                 detail = (await client.get(url)).json()
                 self.assertEqual(detail['status'],'completed',detail.get('error_code'))
-                self.assertIn('832.84',detail['content'])
+                self.assertIn('67890',detail['content'])
+                self.assertEqual(detail['evidence'][0]['title'], '会议纪要.txt')
+                self.assertEqual(detail['evidence'][0]['source_id'], document_id)
                 events = (await client.get(url+'/events?after=2')).text
                 self.assertTrue(events.startswith('id: 3\n'))
                 self.assertIn('event: run.completed',events)
                 self.assertIn('event: answer.started', events)
                 self.assertIn('event: answer.validated', events)
                 self.assertIn('"created_at":', events)
-                self.assertEqual(detail['question'], '司母戊鼎有多重？')
+                self.assertEqual(detail['question'], '青松计划预算是多少？')
                 messages = (await client.get(chat)).json()['data']['messages']
                 self.assertEqual(messages[-1]['run_id'], rid)
                 self.assertEqual(messages[-1]['evidence'],detail['evidence'])
+                self.assertEqual((await client.delete(docs_url+'/'+document_id)).status_code,204)
+                self.assertEqual((await client.get(url)).json()['evidence'],detail['evidence'])
+                # Reattach a document for the cancellation/delete-session test.
+                self.assertEqual((await client.post(docs_url,files={'file':('新资料.txt',b'test document','text/plain')})).status_code,201)
                 async def pending_answer(*args):
                     await asyncio.sleep(60)
                 with patch('services.agent.run_once', pending_answer):
                     pending = service.create(1,self.sid,'问题','delete','demo')['run_id']
                     task = service.tasks[pending]
+                    attached = (await client.get(docs_url)).json()[0]['id']
+                    self.assertEqual((await client.delete(docs_url+'/'+attached)).status_code,409)
                     self.assertEqual((await client.delete(chat)).json()['code'],200)
                     await asyncio.gather(task, return_exceptions=True)
                     self.assertTrue(task.cancelled())

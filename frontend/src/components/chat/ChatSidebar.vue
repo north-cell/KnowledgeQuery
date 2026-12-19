@@ -24,7 +24,7 @@
             @click="switchSession(session.id)"
           >
             <el-icon><component :is="icons[session.type]"/></el-icon>
-            <button class="session-title" :title="session.title">{{ session.title }}</button>
+            <button class="session-title" :title="session.title">{{ session.type===4 && session.title==='智能导览' ? '文档问答' : session.title }}</button>
             <div class="session-actions">
               <el-dropdown trigger="click" @click.stop>
                 <el-icon><MoreFilled /></el-icon>
@@ -89,16 +89,16 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { chatApi } from '../../services/api'
 import PalaceMark from '../PalaceMark.vue'
-import { ChatLineRound, Reading, Connection, Compass, Edit, Delete, Plus, MoreFilled, SwitchButton, Fold, ArrowUp } from '@element-plus/icons-vue'
-const icons = {1:ChatLineRound, 2:Reading, 3:Connection, 4:Compass}
-const labels = {1:'新建会话',2:'知识库问答',3:'知识图谱问答',4:'智能导览'}
+import { ChatLineRound, Reading, Connection, Document, Edit, Delete, Plus, MoreFilled, SwitchButton, Fold, ArrowUp } from '@element-plus/icons-vue'
+const icons = {1:ChatLineRound, 2:Reading, 3:Connection, 4:Document}
+const labels = {1:'新建会话',2:'知识库问答',3:'知识图谱问答',4:'文档问答'}
 
 // 会话类型对应的默认标题
 const SESSION_TYPE_TITLES = {
   1: '新对话',
   2: '新知识库问答',
   3: '新知识图谱问答',
-  4: '智能导览'
+  4: '文档问答'
 }
 
 const props = defineProps({

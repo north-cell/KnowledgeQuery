@@ -1,7 +1,7 @@
 """Run from backend with python -m core.databases.migrate_agent (MySQL)."""
 from sqlalchemy import Column, Integer, inspect, select
 from . import Base, engine, ChatMessage, ChatSession, User
-from .agent import Run, Evidence, Event
+from .agent import Run, Evidence, Event, Document
 
 
 class Version(Base):
@@ -38,14 +38,14 @@ def verify(conn, table):
 
 def migrate(bind):
     with bind.begin() as conn:
-        for model in (User, ChatSession, ChatMessage, Version, Run, Evidence, Event):
+        for model in (User, ChatSession, ChatMessage, Version, Run, Evidence, Event, Document):
             table = model.__table__
             table.create(conn, checkfirst=True)
             verify(conn, table)
         versions = set(conn.scalars(select(Version.version)))
-        if versions - {0, 1}:
+        if versions - {0, 1, 2}:
             raise RuntimeError('Unknown schema version')
-        for version in (0, 1):
+        for version in (0, 1, 2):
             if version not in versions:
                 conn.execute(Version.__table__.insert().values(version=version))
 

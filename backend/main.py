@@ -43,6 +43,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allow_headers=['Authorization', 'Content-Type'],
+    expose_headers=['X-Run-ID'],
 )
 app.add_exception_handler(RunError, run_error)
 

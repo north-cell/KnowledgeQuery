@@ -39,7 +39,7 @@ class DemoModel:
         await asyncio.sleep(1)
         item = evidence[0]
         question = messages[0]['content']
-        if not any(question[i:i+2] in item['title'] for i in range(len(question)-1)):
+        if not any(question[i:i+2] in item['title'] + item['excerpt'] for i in range(len(question)-1)):
             return dict(claims=[], gaps=['资料不足'])
         return dict(claims=[dict(text=item['excerpt'][:400], refs=[item['ref']])], gaps=[])
 
@@ -65,7 +65,7 @@ class ChatModel:
         return response.choices[0].message
 
     async def decide(self, messages, tools):
-        instruction = '你是中国国家博物馆导览员。选择且只选择一个工具。事实问题必须调用 search_docs。'
+        instruction = '你是文档问答助手。选择且只选择一个工具。涉及文档内容的事实问题必须调用 search_docs，以当前会话资料为依据。'
         if self.decision_mode == 'json':
             reply = await self._chat(messages, instruction + '仅返回 JSON 对象，包含 name 和 arguments 两个字段。'
                                      + json.dumps(tools, ensure_ascii=False), response_format={'type':'json_object'})

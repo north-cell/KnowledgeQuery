@@ -1,5 +1,6 @@
 <template>
-  <GuideChat v-if="sessionType === 4" :key="currentSessionId" :sid="currentSessionId" :collapsed="sidebarCollapsed" @updated="emit('messages-updated')" />
+  <GuideChat v-if="sessionType === 4" :key="currentSessionId" :sid="currentSessionId" :collapsed="sidebarCollapsed"
+    @updated="emit('messages-updated')" />
   <div v-else class="main-content" :class="{ 'content-expanded': sidebarCollapsed }">
     <header class="mode-title" :class="{collapsed:sidebarCollapsed}">{{ ['','博物馆问答','知识库问答','知识图谱问答'][sessionType] }}</header>
     <div class="chat-content custom-scrollbar" ref="chatContentRef">
@@ -20,12 +21,14 @@
                 </el-select>
               </div>
 
-              <el-button type="primary" size="large" :disabled="loading || !userInput.trim()" @click="sendMessage"
-                class="welcome-button">
-                开始提问 <el-icon class="el-icon--right">
-                  <Position />
-                </el-icon>
-              </el-button>
+              <div class="input-actions">
+                <el-button type="primary" size="large" :disabled="loading || !userInput.trim()" @click="sendMessage"
+                  class="welcome-button">
+                  开始提问 <el-icon class="el-icon--right">
+                    <Position />
+                  </el-icon>
+                </el-button>
+              </div>
             </div>
           </div>
         </GalleryOpening>
@@ -38,11 +41,13 @@
           <template v-if="message.type !== 'user'">
             <PalaceMark class="assistant-mark"/>
             <div class="message-content ai-content">
+              <RunTimeline v-if="message.run_id" :run="message" :mode="sessionType" @open="showExecution" />
               <div v-if="loading && index === chatMessages.length - 1 && message.content === ''"
                 class="typing-indicator">
                 <span></span>
                 <span></span>
                 <span></span>
+                <el-button v-if="message.run_id" size="small" @click="stopGenerating" :icon="CircleClose">终止回答</el-button>
               </div>
               <div v-else-if="loading && index === chatMessages.length - 1" class="message-text markdown-body">
                 <!-- 使用更高级的流式输出指示器 -->
@@ -66,7 +71,7 @@
               <div v-else class="message-text markdown-body">
                 <v-md-preview :text="message.content" />
                 <!-- 添加复制按钮 -->
-                <div class="message-actions">
+                <div v-if="message.content" class="message-actions">
                   <el-button 
                     class="copy-button" 
                     type="info" 
@@ -111,16 +116,19 @@
       </div>
     </div>
   </div>
+  <ExecutionDrawer v-if="sessionType!==4 && selectedRun" :key="selectedRun" :rid="selectedRun" @close="closeExecution" />
 </template>
 
 <script setup>
 import PalaceMark from '../PalaceMark.vue'
 import GalleryOpening from './GalleryOpening.vue'
 import GuideChat from './GuideChat.vue'
-import { legacy } from '../../services/stream'
-import { ref, reactive, nextTick, watch, computed } from 'vue'
+import RunTimeline from './RunTimeline.vue'
+import ExecutionDrawer from './ExecutionDrawer.vue'
+import { legacy, frames, accept } from '../../services/stream'
+import { ref, reactive, nextTick, watch, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { chatApi } from '../../services/api'
+import { chatApi, agentApi } from '../../services/api'
 // 修改导入，添加更多图标
 import { Position, Document, CircleClose } from '@element-plus/icons-vue'
 
@@ -164,6 +172,25 @@ const centerInputRef = ref(null)
 const chatMessages = reactive([])
 // 添加 abortController 用于终止请求
 const abortController = ref(null)
+const selectedRun = ref(null)
+let executionTrigger
+const pendingStatus = status => ['queued','running'].includes(status)
+function showExecution(rid,event) {
+  executionTrigger = event.currentTarget
+  selectedRun.value = rid
+}
+function closeExecution() {
+  selectedRun.value = null
+  nextTick(()=>executionTrigger?.focus())
+}
+watch(()=>props.currentSessionId,()=>{
+  selectedRun.value = null
+  abortController.value?.abort()
+  abortController.value = null
+  loading.value = false
+},{flush:'sync'})
+onUnmounted(()=>abortController.value?.abort())
+
 
 // 使用示例问题
 const useExample = (question) => {
@@ -202,16 +229,11 @@ const streamBuffer = ref('')
 
 // 添加可用模型列表
 const availableModels = [
-  { label: 'Gemini 2.5 Flash', value: 'gemini-2.5-flash-preview-04-17-nothink' },
-  { label: 'DeepSeek Flash', value: 'deepseek-flash' },
-  { label: 'Qwen 3.0 (30B)', value: 'Qwen/Qwen3-30B-A3B' },
-  { label: 'gpt-4o-search-preview', value: 'gpt-4o-search-preview' },
-  { label: 'moonshotai', value: 'moonshotai/Moonlight-16B-A3B-Instruct' },
-  { label: 'Doubao-1.5-thinking-pro', value: 'Doubao-1.5-thinking-pro' }
+  { label: 'DeepSeek Flash', value: 'deepseek-flash' }
 ]
 
 // 当前选择的模型
-const currentModel = ref('deepseek-flash')
+const currentModel = ref(availableModels[0].value)
 
 // 复制消息内容
 const copyMessage = (content) => {
@@ -231,125 +253,136 @@ const copyMessage = (content) => {
     })
 }
 
-// 终止AI回答生成
-const stopGenerating = () => {
-  if (abortController.value) {
-    abortController.value.abort()
-    abortController.value = null
-    console.log('已终止AI回答生成')
-    loading.value = false
+// A traced run survives connection loss. Closing the reader never cancels it.
+async function followTrace(message, sid, controller, response = null) {
+  let failures = 0
+  while (!controller.signal.aborted && sid === props.currentSessionId) {
+    try {
+      if (!response) response = await agentApi.events(message.run_id,message.seq,controller.signal)
+      if (response.status !== 410) {
+        if (!response.ok) throw new Error('读取执行事件失败')
+        for await (const frame of frames(response.body)) {
+          if (controller.signal.aborted || sid !== props.currentSessionId) return
+          const event = JSON.parse(frame)
+          if (!accept(message,sid,event)) continue
+          failures = 0
+          message.step = event.type
+          message.stepPayload = event.payload
+          if (event.type === 'tool.finished') message.tool = event.payload.status
+          if (event.type === 'answer.delta') {
+            message.content += event.payload.text
+            await nextTick()
+            scrollToBottom()
+          }
+          if (['run.completed','run.failed','run.cancelled'].includes(event.type)) {
+            message.status = event.type.split('.')[1]
+            message.error_code = event.payload.error_code
+            break
+          }
+          message.status = 'running'
+        }
+      }
+      const {data} = await agentApi.detail(message.run_id)
+      if (controller.signal.aborted || sid !== props.currentSessionId) return
+      if (!pendingStatus(data.status)) {
+        Object.assign(message,{status:data.status,error_code:data.error_code,closed:true})
+        if (data.content != null) message.content = data.content
+        return
+      }
+      if (response.status === 410) throw new Error('执行事件已过期')
+      failures++
+    } catch (e) {
+      if (controller.signal.aborted || sid !== props.currentSessionId) return
+      if (!pendingStatus(message.status)) return
+      failures++
+    }
+    response = null
+    if (failures >= 4) {
+      ElMessage.warning('连接中断，重新选择会话可继续查看执行过程。')
+      return
+    }
+    await new Promise(resolve=>setTimeout(resolve,500*failures))
   }
 }
 
-// 发送消息（流式响应版本）- 修复流式输出问题
-const sendMessage = async () => {
-  const message = userInput.value.trim()
-  if (!message || loading.value) return
+const stopGenerating = async () => {
+  const run = chatMessages.at(-1)
+  if (run?.run_id && pendingStatus(run.status)) {
+    try {
+      await agentApi.cancel(run.run_id)
+    } catch {
+      ElMessage.error('未能确认停止状态，请重试')
+    }
+    return
+  }
+  abortController.value?.abort()
+}
 
-  // 如果没有会话ID，先创建会话
+const sendMessage = async () => {
+  const content = userInput.value.trim()
+  if (!content || loading.value) return
+  loading.value = true
   if (!props.currentSessionId) {
     try {
-      const response = await chatApi.createSession('新对话', props.sessionType)
-      const newSession = response.data.data
-      emit('session-created', newSession)
-    } catch (error) {
+      const {data} = await chatApi.createSession('新对话',props.sessionType)
+      if (!data.data?.id) throw new Error()
+      emit('session-created',data.data)
+      await nextTick()
+    } catch {
+      loading.value = false
       ElMessage.error('创建会话失败，请稍后再试')
       return
     }
   }
 
-  // 添加用户消息到聊天记录
-  chatMessages.push({
-    type: 'user',
-    content: message
-  })
-
-  // 清空输入框
-  userInput.value = ''
-
-  // 设置加载状态
+  const sid = props.currentSessionId
+  const controller = new AbortController()
+  abortController.value = controller
   loading.value = true
-
-  // 自动滚动到底部
+  chatMessages.push({type:'user',content},{type:'system',content:''})
+  const message = chatMessages.at(-1)
+  userInput.value = ''
   await nextTick()
   scrollToBottom()
 
-  // 添加AI响应占位
-  const aiMessageIndex = chatMessages.length
-  const sid = props.currentSessionId
-  let aiContent = ''
-
-  // 先插入空字符串用于显示打字指示器
-  chatMessages.push({
-    type: 'system',
-    content: ''
-  })
-
   try {
-    console.log('准备发送流式请求...')
-    // 准备流式请求，传递选择的模型
-    const { url, options } = chatApi.sendStreamMessage(props.currentSessionId, message, currentModel.value)
-    console.log('请求URL:', url)
-
-    // 创建 AbortController 用于终止请求
-    abortController.value = new AbortController()
-    options.signal = abortController.value.signal
-
-    const response = await fetch(url, options)
-    if (!response.ok) {
-      throw new Error(`HTTP错误: ${response.status}`)
-    }
-
-    console.log('成功建立流式连接')
-
-    for await (const content of legacy(response.body)) {
-      if (sid !== props.currentSessionId) return
-      aiContent += content
-      if (aiMessageIndex < chatMessages.length) {
-        chatMessages[aiMessageIndex].content = aiContent
+    const {url,options} = chatApi.sendStreamMessage(sid,content,currentModel.value,true)
+    options.signal = controller.signal
+    const response = await fetch(url,options)
+    if (!response.ok) throw new Error('HTTP ' + response.status)
+    if (controller.signal.aborted || sid !== props.currentSessionId) return
+    const rid = response.headers.get('X-Run-ID')
+    if (rid) {
+      Object.assign(message,{run_id:rid,sid,seq:0,status:'queued'})
+      await followTrace(message,sid,controller,response)
+    } else {
+      // A server with AGENT_ENABLED=false continues using the original SSE format.
+      for await (const chunk of legacy(response.body)) {
+        if (controller.signal.aborted || sid !== props.currentSessionId) return
+        message.content += chunk
         await nextTick()
         scrollToBottom()
       }
-    }
-
-    // 通知父组件消息已更新
-    emit('messages-updated', chatMessages)
-
-    // 流式响应结束后，从服务器获取最新的会话消息
-    if (props.currentSessionId) {
-      try {
-        const response = await chatApi.getSession(props.currentSessionId)
-        if (sid === props.currentSessionId && response.data?.data?.messages) {
-          // 用服务器返回的完整消息替换本地消息
-          loadMessages(response.data.data.messages)
-        }
-      } catch (error) {
-        console.error('获取会话消息失败:', error)
+      const {data} = await chatApi.getSession(sid)
+      if (sid === props.currentSessionId && !controller.signal.aborted && data.data?.messages?.length) {
+        loadMessages(data.data.messages)
       }
     }
-
+    if (sid === props.currentSessionId && !controller.signal.aborted) emit('messages-updated')
   } catch (error) {
     if (sid !== props.currentSessionId) return
-    // 判断是否是用户主动终止
-    if (error.name === 'AbortError') {
-      console.log('用户取消了请求')
-      // 保留已生成的内容
-      if (aiMessageIndex < chatMessages.length && aiContent) {
-        chatMessages[aiMessageIndex].content = aiContent + '\n\n[用户已终止回答]'
-      }
+    if (controller.signal.aborted) {
+      if (!message.run_id && message.content) message.content += '\n\n[用户已终止回答]'
     } else {
-      console.error('流式消息接收失败:', error)
-      if (aiMessageIndex < chatMessages.length) {
-        chatMessages[aiMessageIndex].content = '消息发送失败，请稍后再试。错误: ' + error.message
-      }
+      message.content = message.content || '消息发送失败，请稍后再试。'
       ElMessage.error('发送消息失败: ' + error.message)
     }
   } finally {
-    loading.value = false
-    abortController.value = null
-    nextTick(() => {
-      scrollToBottom()
-    })
+    if (abortController.value === controller) {
+      loading.value = false
+      abortController.value = null
+      nextTick(scrollToBottom)
+    }
   }
 }
 
@@ -414,15 +447,32 @@ const processMarkdownStreaming = (text) => {
 // 对外暴露加载消息的方法
 const loadMessages = (messages) => {
   chatMessages.length = 0
-  if (messages && messages.length) {
-    messages.forEach(msg => {
+  if (!messages?.length) return
+  const answered = new Set(messages.filter(msg=>!msg.is_user && msg.run_id).map(msg=>msg.run_id))
+  let pending
+  for (const msg of messages) {
+    chatMessages.push({...msg,type:msg.is_user?'user':'system'})
+    if (msg.is_user && msg.run_id && !answered.has(msg.run_id)) {
       chatMessages.push({
-        type: msg.is_user ? 'user' : 'system',
-        content: msg.content
+        type:'system',content:'',run_id:msg.run_id,status:msg.status,error_code:msg.error_code,
+        sid:props.currentSessionId,seq:0,
       })
-    })
-    nextTick(() => {
-      scrollToBottom()
+      if (pendingStatus(msg.status)) pending = chatMessages.at(-1)
+    }
+  }
+  nextTick(scrollToBottom)
+  if (pending) {
+    const sid = props.currentSessionId
+    const controller = new AbortController()
+    abortController.value?.abort()
+    abortController.value = controller
+    loading.value = true
+    followTrace(pending,sid,controller).finally(()=>{
+      if (abortController.value === controller) {
+        abortController.value = null
+        loading.value = false
+        emit('messages-updated')
+      }
     })
   }
 }
@@ -450,7 +500,10 @@ watch(() => chatMessages.length, () => {
 .center-search:focus-within,.chat-input-area:focus-within {border-color:#a65c43}
 .welcome-button-group,.message,.streaming-indicator,.model-selector {display:flex;align-items:center;gap:12px}
 .welcome-button-group {justify-content:space-between;margin-top:5px}
-.welcome-model-select-container,.model-selector .el-select {width:190px}
+.welcome-model-select-container,.model-selector .el-select {width:190px;min-width:0}
+.welcome-model-select-container {flex:0 1 190px}
+.input-actions {display:flex;align-items:center;gap:8px;flex:none}
+.model-selector {min-width:0}
 :deep(.el-select__wrapper) {box-shadow:none;background:#f7efe3;border-radius:5px}
 :deep(.el-select__selected-item) {color:#65503c}
 :deep(.el-textarea__inner) {box-shadow:none;padding:0;background:transparent;color:#352d24;font-family:inherit;font-size:16px;line-height:1.7}
@@ -468,10 +521,10 @@ watch(() => chatMessages.length, () => {
 .chat-input-area {display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;margin:12px auto max(20px,env(safe-area-inset-bottom))}
 .chat-input-area .el-textarea {grid-area:1/1/2/3}
 .model-label {display:none}
-.typing-indicator {display:flex;gap:4px;padding-top:12px}
-.typing-indicator span {width:7px;height:7px;background:#b17a44;border-radius:50%;animation:pulse .8s infinite alternate}
-.typing-indicator span:nth-child(2) {animation-delay:.18s}
-.typing-indicator span:nth-child(3) {animation-delay:.36s}
+.typing-indicator {display:flex;align-items:center;gap:4px;padding-top:12px}
+.typing-indicator > span {width:7px;height:7px;background:#b17a44;border-radius:50%;animation:pulse .8s infinite alternate}
+.typing-indicator > span:nth-child(2) {animation-delay:.18s}
+.typing-indicator > span:nth-child(3) {animation-delay:.36s}
 @keyframes pulse {to {opacity:.3;transform:translateY(-4px)}}
 @media(max-width:520px){
   .welcome-model-select-container,.model-selector .el-select {width:min(165px,45vw)}

@@ -2,6 +2,7 @@ from sqlalchemy.orm import Session
 from core.databases import ChatSession, ChatMessage
 from fastapi import HTTPException, status
 from core.llm import ai_llm
+from config.config_info import settings
 from typing import List, Optional
 import logging
 import json
@@ -87,7 +88,7 @@ def delete_chat_session(db: Session, session_id: int, user_id: int):
             )
         
         active = []
-        if session.type == 4:
+        if session.type == 4 or settings.AGENT_ENABLED:
             from services.agent import service, Run, ACTIVE
             active = [r.id for r in db.query(Run.id).filter(
                 Run.session_id == session_id, Run.status.in_(ACTIVE))]

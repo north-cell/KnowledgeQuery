@@ -102,10 +102,10 @@ export const chatApi = {
   },
   
   // 发送消息并获取AI流式回复
-  sendStreamMessage: (sessionId, content, model = '') => {
+  sendStreamMessage: (sessionId, content, model = '', trace = false) => {
     const token = localStorage.getItem('token');
     return {
-      url: `${API_BASE_URL}/chat/sessions/${sessionId}/stream`,
+      url: `${API_BASE_URL}/chat/sessions/${sessionId}/stream${trace ? '?trace=true' : ''}`,
       options: {
         method: 'POST',
         headers: {
@@ -148,6 +148,15 @@ export const chatApi = {
 export default api;
 
 export const agentApi = {
+  documents: sid => api.get(`/agent/sessions/${sid}/documents`),
+  uploadDocument: (sid, file) => {
+    const body = new FormData()
+    body.append('file', file)
+    return api.post(`/agent/sessions/${sid}/documents`, body, {
+      headers: {'Content-Type': 'multipart/form-data'}
+    })
+  },
+  deleteDocument: (sid, id) => api.delete(`/agent/sessions/${sid}/documents/${id}`),
   create: (sid, content, client_request_id) => api.post(`/agent/sessions/${sid}/runs`, {content, client_request_id}),
   detail: id => api.get(`/agent/runs/${id}`),
   cancel: id => api.post(`/agent/runs/${id}/cancel`),

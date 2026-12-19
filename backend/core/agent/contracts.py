@@ -7,6 +7,7 @@ from time import monotonic
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from core.rag.documents import DocumentSource
 
 
 class AgentError(Exception):
@@ -21,6 +22,7 @@ class ToolContext:
     allowed_kbs: frozenset[str] = frozenset({'public'})
     deadline: float = field(default_factory=lambda: monotonic() + 60)
     source: Path = Path(__file__).resolve().parents[3] / 'algorithm/Demo_RAG_v2/故宫国博.txt'
+    documents: tuple[DocumentSource, ...] | None = None
 
 
 class Contract(BaseModel):

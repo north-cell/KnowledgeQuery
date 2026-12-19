@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, Query
+import asyncio
+from fastapi import APIRouter, Depends, Query, UploadFile, File, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -6,6 +7,7 @@ from config.config_info import settings
 from core.auth.jwt import get_current_user
 from services.agent import RunError, service
 from services.agent.events import stream
+from core.rag.documents import parse_document, DocumentError, MAX_FILE_BYTES
 
 router = APIRouter()
 
@@ -19,6 +21,30 @@ class CreateRun(BaseModel):
 
 async def run_error(request, exc):
     return JSONResponse({'error': {'code': exc.code}}, status_code=exc.status)
+
+
+@router.get('/sessions/{sid}/documents')
+async def documents(sid: int, user=Depends(get_current_user)):
+    return service.list_documents(user.user_id, sid)
+
+
+@router.post('/sessions/{sid}/documents', status_code=201)
+async def upload(sid: int, file: UploadFile = File(...), user=Depends(get_current_user)):
+    service.list_documents(user.user_id, sid)
+    try:
+        data = await file.read(MAX_FILE_BYTES + 1)
+        document = await asyncio.to_thread(parse_document, file.filename, data)
+        return service.add_document(user.user_id, sid, document, len(data))
+    except DocumentError as exc:
+        raise RunError(exc.status, exc.code) from None
+    finally:
+        await file.close()
+
+
+@router.delete('/sessions/{sid}/documents/{document_id}', status_code=204)
+async def remove_document(sid: int, document_id: str, user=Depends(get_current_user)):
+    service.delete_document(user.user_id, sid, document_id)
+    return Response(status_code=204)
 
 
 @router.post('/sessions/{sid}/runs', status_code=202)

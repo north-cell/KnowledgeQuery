@@ -3,15 +3,17 @@ import hashlib
 import json
 import logging
 from datetime import datetime, timezone
+from time import monotonic
 from uuid import uuid4
 
 from sqlalchemy import update, func
 from core.databases import ChatSession, ChatMessage, SessionLocal
-from core.databases.agent import Run, Event, Evidence
+from core.databases.agent import Run, Event, Evidence, Document
 from core.agent.runner import run_once
 from core.agent.model import create_model, DemoModel
 from config.config_info import settings
 from core.agent.contracts import ToolContext, AgentError
+from core.rag.documents import DocumentSource, MAX_DOCUMENTS
 from .events import ACTIVE, TTL, append, public
 
 logger = logging.getLogger(__name__)
@@ -29,7 +31,7 @@ class RunError(LookupError):
 
 def owned(db, uid, rid):
     run = db.query(Run).join(ChatSession).filter(
-        Run.id == rid, ChatSession.user_id == uid, ChatSession.type == 4).first()
+        Run.id == rid, ChatSession.user_id == uid).first()
     if not run:
         raise RunError(404, 'not_found')
     return run
@@ -61,11 +63,49 @@ class RunService:
         self.db = factory
         self.tasks = {}
 
-    def create(self, uid, sid, content, key, model):
+    def document_session(self, db, uid, sid, lock=False):
+        query = db.query(ChatSession).filter_by(id=sid, user_id=uid, type=4)
+        session = (query.with_for_update() if lock else query).first()
+        if not session:
+            raise RunError(404, 'not_found')
+        if lock and db.query(Run.id).filter(Run.session_id == sid, Run.status.in_(ACTIVE)).first():
+            raise RunError(409, 'run_active')
+        return session
+
+    def list_documents(self, uid, sid):
+        with self.db() as db:
+            self.document_session(db, uid, sid)
+            return [doc.public() for doc in db.query(Document).filter_by(session_id=sid)
+                    .order_by(Document.created_at, Document.id)]
+
+    def add_document(self, uid, sid, source, size_bytes):
+        with self.db.begin() as db:
+            self.document_session(db, uid, sid, lock=True)
+            documents = db.query(Document).filter_by(session_id=sid)
+            if documents.filter_by(revision=source.revision).first():
+                raise RunError(409, 'duplicate_document')
+            if documents.count() >= MAX_DOCUMENTS:
+                raise RunError(409, 'document_limit')
+            doc = Document(id=source.id, session_id=sid, filename=source.filename,
+                           revision=source.revision, size_bytes=size_bytes, chunks_json=source.chunks,
+                           created_at=datetime.now(timezone.utc).replace(tzinfo=None))
+            db.add(doc)
+            return doc.public()
+
+    def delete_document(self, uid, sid, document_id):
+        with self.db.begin() as db:
+            self.document_session(db, uid, sid, lock=True)
+            doc = db.query(Document).filter_by(id=document_id, session_id=sid).first()
+            if not doc:
+                raise RunError(404, 'not_found')
+            db.delete(doc)
+
+    def create(self, uid, sid, content, key, model, legacy=False):
         digest = hashlib.sha256(json.dumps([content, model]).encode()).hexdigest()
         with self.db.begin() as db:
-            session = db.query(ChatSession).filter_by(
-                id=sid, user_id=uid, type=4).with_for_update().first()
+            session = db.query(ChatSession).filter(
+                ChatSession.id == sid, ChatSession.user_id == uid,
+                ChatSession.type.in_((1, 2, 3) if legacy else (4,))).with_for_update().first()
             if not session:
                 raise RunError(404, 'not_found')
             runs = db.query(Run).filter_by(session_id=sid)
@@ -76,8 +116,22 @@ class RunService:
                 return summary(previous)
             if runs.filter(Run.status.in_(ACTIVE)).first():
                 raise RunError(409, 'run_active')
+            session_type = session.type
+            documents = ()
+            messages = []
+            if legacy:
+                messages = [{'role': 'user' if msg.is_user else 'assistant', 'content': msg.content}
+                            for msg in db.query(ChatMessage).filter_by(session_id=sid)
+                            .order_by(ChatMessage.created_at, ChatMessage.id) if msg.content]
+                messages.append({'role': 'user', 'content': content})
+            else:
+                documents = tuple(DocumentSource(doc.id, doc.filename, doc.revision, doc.chunks_json)
+                                  for doc in db.query(Document).filter_by(session_id=sid))
+                if not documents:
+                    raise RunError(409, 'documents_required')
             session.updated_at = func.now()
-            if session.title == '智能导览' and not runs.first():
+            first_turn = len(messages) <= 2 if legacy else not runs.first()
+            if session.title in ('智能导览', '文档问答', '新对话', '新知识库问答', '新知识图谱问答') and first_turn:
                 session.title = content[:30]
             msg = ChatMessage(session_id=sid, content=content, is_user=True)
             db.add(msg)
@@ -86,7 +140,7 @@ class RunService:
             db.add(Run(id=rid, session_id=sid, user_message_id=msg.id,
                        client_request_id=key, request_hash=digest, status='queued',
                        started_at=datetime.now(timezone.utc).replace(tzinfo=None), model=model))
-        task = asyncio.create_task(self.execute(uid, rid, content, model))
+        task = asyncio.create_task(self.execute(uid, rid, content, model, documents, session_type, messages))
         self.tasks[rid] = task
         task.add_done_callback(lambda _: self.tasks.pop(rid, None))
         return dict(run_id=rid, status='queued')
@@ -99,7 +153,8 @@ class RunService:
             return dict(**summary(run), question=question.content, model=run.model,
                         started_at=run.started_at.isoformat() + 'Z',
                         ended_at=run.ended_at.isoformat() + 'Z' if run.ended_at else None,
-                        session_id=run.session_id, error_code=run.error_code,
+                        session_id=run.session_id, session_type=db.get(ChatSession, run.session_id).type,
+                        error_code=run.error_code,
                         content=message.content if message else None, evidence=sources(db,rid),
                         usage=run.usage_json, **(run.answer_json or dict(claims=[], gaps=[])))
 
@@ -124,14 +179,18 @@ class RunService:
         if task:
             task.cancel()
 
-    def finish(self, rid, status, result=None, error=None):
+    def finish(self, rid, status, result=None, error=None, text=None):
         with self.db.begin() as db:
             won = db.execute(update(Run).where(Run.id == rid, Run.status.in_(ACTIVE))
                              .values(status=status, ended_at=datetime.now(timezone.utc).replace(tzinfo=None), error_code=error))
             if not won.rowcount:
                 return False
             run = db.get(Run, rid)
-            if status == 'completed':
+            answer = None
+            if status == 'completed' and text is not None:
+                run.usage_json = dict(decision_mode='pipeline')
+                answer = text
+            elif status == 'completed':
                 evidence = result['evidence']
                 for entry in evidence:
                     fields = entry.copy()
@@ -146,20 +205,45 @@ class RunService:
                     lines = ['资料不足']
                 for i, line in enumerate(lines):
                     append(db, run, 'answer.delta', dict(text=('\n' if i else '') + line))
-                msg = ChatMessage(session_id=run.session_id, is_user=False, content='\n'.join(lines))
+                answer = '\n'.join(lines)
+            elif status == 'cancelled' and db.get(ChatSession,run.session_id).type != 4:
+                # Keep the public text already delivered by a legacy streaming run.
+                deltas = db.query(Event).filter_by(run_id=rid,type='answer.delta').order_by(Event.seq)
+                partial = ''.join(event.payload_json.get('text','') for event in deltas)
+                if partial:
+                    answer = partial + '\n\n[用户已终止回答]'
+            if answer is not None:
+                msg = ChatMessage(session_id=run.session_id, is_user=False, content=answer)
                 db.add(msg)
                 db.flush()
                 run.assistant_message_id = msg.id
             append(db, run, 'run.' + status, dict(error_code=error) if error else {})
             return True
 
-    async def execute(self, uid, rid, content, model):
+    async def execute(self, uid, rid, content, model, documents, session_type=4, messages=None):
+        active_tool = None
+
         async def emit(kind, payload):
+            nonlocal active_tool
             with self.db.begin() as db:
                 run = db.query(Run).filter_by(id=rid, status='running').with_for_update().first()
                 if not run:
                     raise asyncio.CancelledError
-                append(db, run, kind, {k: payload[k] for k in ('name','status','hits','error_code') if k in payload})
+                keys = ('text',) if kind == 'answer.delta' else ('name','status','hits','error_code','count')
+                append(db, run, kind, {k: payload[k] for k in keys if k in payload})
+            if kind == 'tool.started':
+                active_tool = payload['name']
+            elif kind == 'tool.finished':
+                active_tool = None
+
+        async def trace(kind, **payload):
+            await emit(kind, payload)
+
+        async def fail(error):
+            if active_tool:
+                await trace('tool.finished', name=active_tool,
+                            status='timeout' if 'timeout' in error else 'error')
+            self.finish(rid, 'failed', error=error)
 
         try:
             with self.db.begin() as db:
@@ -168,16 +252,41 @@ class RunService:
                     return
                 run.status = 'running'
                 append(db, run, 'run.started', {})
-            context = ToolContext(user_id=uid)
-            result = await asyncio.wait_for(run_once(content, make_model(model), context, emit), 60)
-            self.finish(rid, 'completed', result)
+            if session_type == 4:
+                context = ToolContext(user_id=uid, allowed_kbs=frozenset({'uploads'}), documents=documents)
+                result = await asyncio.wait_for(run_once(content, make_model(model), context, emit), 60)
+                self.finish(rid, 'completed', result)
+            else:
+                from core.llm import ai_llm
+                generator = {
+                    1: ai_llm.get_streaming_response,
+                    2: ai_llm.get_kb_streaming_response,
+                    3: ai_llm.get_kg_streaming_response,
+                }[session_type]
+                await trace('context.ready', count=len(messages))
+                parts, buffer = [], ''
+                last_emit = None
+                async for chunk in generator(messages, model=model, trace=trace):
+                    if not chunk:
+                        continue
+                    parts.append(chunk)
+                    buffer += chunk
+                    if last_emit is None or len(buffer) >= 160 or monotonic() - last_emit >= .12:
+                        await trace('answer.delta', text=buffer)
+                        buffer, last_emit = '', monotonic()
+                if buffer:
+                    await trace('answer.delta', text=buffer)
+                answer = ''.join(parts)
+                if not answer.strip():
+                    raise AgentError('empty_answer')
+                self.finish(rid, 'completed', text=answer)
         except AgentError as exc:
-            self.finish(rid, 'failed', error=exc.code)
+            await fail(exc.code)
         except TimeoutError:
-            self.finish(rid, 'failed', error='timeout')
+            await fail('timeout')
         except Exception as exc:
-            logger.warning('Guide run %s failed (%s)', rid, type(exc).__name__)
-            self.finish(rid, 'failed', error='generation_failed')
+            logger.warning('Agent run %s failed (%s)', rid, type(exc).__name__)
+            await fail('generation_failed')
 
     def purge(self):
         with self.db.begin() as db:

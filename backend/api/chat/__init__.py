@@ -6,7 +6,9 @@ from core.auth.jwt import get_current_user, TokenData
 from pydantic import BaseModel, Field
 from core.databases import ChatSession
 from config.config_info import settings
-from services.agent import history, RunError
+from services.agent import history, RunError, service
+from services.agent.events import stream as run_stream
+from uuid import uuid4
 from typing import List, Optional
 import time  # 添加time模块导入
 import asyncio  # 添加asyncio模块导入
@@ -127,7 +129,7 @@ async def get_session(
         result = get_chat_session(db, session_id, current_user.user_id)
         session = result["session"]
         messages = result["messages"]
-        runs = history(db, session_id) if session.type == 4 and settings.AGENT_ENABLED else {}
+        runs = history(db, session_id) if settings.AGENT_ENABLED else {}
         
         return {
             "code": 200,
@@ -280,9 +282,22 @@ async def create_stream_message(
     session_id: int,
     request: MessageCreate,
     current_user: TokenData = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    trace: bool = False
 ):
     reject_guide(db, session_id, current_user.user_id)
+    if trace and settings.AGENT_ENABLED:
+        db.rollback()
+        if not request.content.strip():
+            raise RunError(422, 'invalid_request')
+        uid = current_user.user_id
+        run = service.create(uid, session_id, request.content, uuid4().hex,
+                             request.model or settings.AIHUBMIX_MODEL, legacy=True)
+        rid = run['run_id']
+        batch = service.read(uid, rid, 0)
+        return StreamingResponse(run_stream(service, uid, rid, 0, batch),
+                                 media_type='text/event-stream',
+                                 headers={'X-Run-ID':rid,'Cache-Control':'no-store','X-Accel-Buffering':'no'})
     try:
         # 保存用户消息并获取流式响应
         async def event_generator():

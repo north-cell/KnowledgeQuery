@@ -2,23 +2,23 @@
 import {TopRight} from '@element-plus/icons-vue'
 defineProps({mode:Number})
 defineEmits(['ask'])
-const titles = [[],['今日，','探寻何物？'],['翻阅馆藏，','查找答案'],['文物','有何关联？'],['从一件','藏品开始']]
+const titles = [[],['今日，','探寻何物？'],['翻阅馆藏，','查找答案'],['文物','有何关联？'],['上传文档，','开始提问']]
 const samples = [
   [],
   [['建筑','故宫的屋顶为什么多用黄色琉璃瓦？'],['器物','青铜器上的饕餮纹有什么寓意？'],['丹青','《千里江山图》用了哪些颜料？']],
   [['器物','中国古代青铜器有哪些特点？'],['历史','兵马俑是怎样被发现的？'],['交流','丝绸之路上流传过哪些工艺？']],
   [['时代','商代有哪些代表性的青铜器？'],['馆藏','大英博物馆收藏了哪些中国瓷器？'],['工艺','哪些文物使用了掐丝珐琅工艺？']],
-  [['馆藏','司母戊鼎有多重？'],['工艺','后母戊青铜方鼎是怎样铸造的？'],['场馆','中国国家博物馆在哪里？']]
+  []
 ]
 </script>
 <template>
   <section class="opening">
     <div class="art">
-      <small>{{ mode===4 ? '中国国家博物馆' : '博物馆知识问答' }}</small>
+      <small>{{ mode===4 ? '文档问答' : '博物馆知识问答' }}</small>
       <h2>{{ titles[mode][0] }}<br />{{ titles[mode][1] }}</h2>
     </div>
     <slot />
-    <div class="examples">
+    <div v-if="samples[mode].length" class="examples">
       <button v-for="[tag,question] in samples[mode]" :key="tag" @click="$emit('ask',question)">
         <span>{{tag}}</span>{{question}}<el-icon><TopRight/></el-icon>
       </button>

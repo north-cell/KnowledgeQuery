@@ -8,8 +8,19 @@ from .rag.prompts import ANSWER_GENERATION_SYSTEM_PROMPT, FORMAT_RESULTS_PROMPT
 import json
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from core.agent.contracts import AgentError
 
 logger = logging.getLogger(__name__)
+
+
+async def report(trace, kind, **payload):
+    if trace is not None:
+        await trace(kind, **payload)
+
+
+def traced_failure(trace, code):
+    if trace is not None:
+        raise AgentError(code)
 
 # 添加不同类型问答的专业化提示词
 MUSEUM_QA_SYSTEM_PROMPT = """
@@ -82,7 +93,7 @@ class AiHubMixLLM:
             logger.error(f"调用AiHubMix API失败: {str(e)}")
             return "抱歉，我暂时无法回答您的问题。请稍后再试。"
     
-    async def get_streaming_response(self, messages, model=None):
+    async def get_streaming_response(self, messages, model=None, trace=None):
         """
         获取AiHubMix API的流式回复
         :param messages: 消息列表，格式为[{"role": "user", "content": "你好"}, ...]
@@ -101,6 +112,7 @@ class AiHubMixLLM:
             use_model = model or self.model
             logger.info(f"使用模型: {use_model}")
             
+            await report(trace, 'answer.started')
             # 使用异步客户端创建流式请求
             stream = await self.async_client.chat.completions.create(
                 model=use_model,
@@ -122,12 +134,14 @@ class AiHubMixLLM:
                 
         except asyncio.TimeoutError:
             logger.error("调用AiHubMix API流式响应超时")
+            traced_failure(trace, 'model_timeout')
             yield "抱歉，响应超时。请尝试简化您的问题或稍后再试。"
         except Exception as e:
             logger.error(f"调用AiHubMix API流式响应失败: {str(e)}")
+            traced_failure(trace, 'model_error')
             yield "抱歉，我暂时无法回答您的问题。请稍后再试。"
     
-    async def get_kb_streaming_response(self, messages, model=None, collection_name=None, top_k=3):
+    async def get_kb_streaming_response(self, messages, model=None, collection_name=None, top_k=3, trace=None):
             """
             获取结合知识库的AiHubMix API流式回复
             :param messages: 消息列表，格式为[{"role": "user", "content": "你好"}, ...]
@@ -145,11 +159,13 @@ class AiHubMixLLM:
                         break
                 
                 if not query:
+                    traced_failure(trace, 'invalid_question')
                     yield "未找到有效的用户问题，请重新提问。"
                     return
                 
                 # 尝试导入必要的库，提供明确的安装指导
                 try:
+                    await report(trace, 'tool.started', name='kb.prepare')
                     import os
                     from pymilvus import connections
                     
@@ -165,8 +181,10 @@ class AiHubMixLLM:
                         安装完成后重新启动服务。"""
                         
                         logger.error("缺少langchain相关依赖包")
+                        traced_failure(trace, 'kb_dependencies')
                         yield installation_guide
                         return
+                    await report(trace, 'tool.finished', name='kb.prepare', status='ok')
                     
                     # 从settings或环境变量获取Milvus配置
                     from config.config_info import settings
@@ -180,6 +198,7 @@ class AiHubMixLLM:
                     
                     # 尝试连接Milvus - 使用线程池避免阻塞
                     try:
+                        await report(trace, 'tool.started', name='milvus.connect')
                         # 将可能阻塞的操作移到线程池中执行
                         def connect_milvus():
                             connections.connect(
@@ -193,13 +212,16 @@ class AiHubMixLLM:
                         await asyncio.get_event_loop().run_in_executor(
                             self._executor, connect_milvus
                         )
+                        await report(trace, 'tool.finished', name='milvus.connect', status='ok')
                     except Exception as e:
                         logger.error(f"连接Milvus失败: {str(e)}")
+                        traced_failure(trace, 'milvus_connection')
                         yield f"无法连接到Milvus向量数据库，请确保服务已启动。详细错误: {str(e)}"
                         return
                     
                     # 初始化嵌入模型 - 使用线程池避免阻塞
                     try:
+                        await report(trace, 'tool.started', name='embedding.load')
                         # 将模型加载操作移到线程池中执行
                         def init_embeddings():
                             model_name = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
@@ -209,12 +231,15 @@ class AiHubMixLLM:
                         embeddings = await asyncio.get_event_loop().run_in_executor(
                             self._executor, init_embeddings
                         )
+                        await report(trace, 'tool.finished', name='embedding.load', status='ok')
                     except Exception as e:
                         logger.error(f"加载嵌入模型失败: {str(e)}")
+                        traced_failure(trace, 'embedding_error')
                         yield "嵌入模型加载失败，可能需要安装sentence-transformers或检查网络连接。"
                         return
                     
                     # 初始化向量存储
+                    await report(trace, 'tool.started', name='milvus.search')
                     vectorstore = Milvus(
                         embedding_function=embeddings,
                         collection_name=collection_name,
@@ -229,11 +254,14 @@ class AiHubMixLLM:
                     docs_with_scores = await asyncio.get_event_loop().run_in_executor(
                         self._executor, perform_search
                     )
+                    await report(trace, 'tool.finished', name='milvus.search',
+                                 status='ok' if docs_with_scores else 'empty', hits=len(docs_with_scores))
                     
                     if not docs_with_scores:
                         # 如果没有找到相关文档，直接调用普通流式响应
                         logger.warning("知识库中未找到相关文档，使用普通回复")
-                        async for content in self.get_streaming_response(messages, model=model):
+                        await report(trace, 'answer.fallback')
+                        async for content in self.get_streaming_response(messages, model=model, trace=trace):
                             yield content
                         return
                     
@@ -264,6 +292,7 @@ class AiHubMixLLM:
                         context_texts.append(f"文档 {i+1} (相似度: {similarity:.2f}%):\n{doc.page_content}")
                     
                     context = "\n\n".join(context_texts)
+                    await report(trace, 'context.retrieved', count=len(filtered_docs))
                     
                     # 构建增强提示词
                     enhanced_messages = messages.copy()
@@ -295,6 +324,7 @@ class AiHubMixLLM:
                     use_model = model or self.model
                     logger.info(f"知识库回答使用模型: {use_model}")
                     
+                    await report(trace, 'answer.started')
                     # 使用异步客户端创建流式请求
                     stream = await self.async_client.chat.completions.create(
                         model=use_model,
@@ -314,16 +344,22 @@ class AiHubMixLLM:
                         # 缩短暂停时间
                         await asyncio.sleep(0.001)
                     
+                except AgentError:
+                    raise
                 except Exception as e:
                     logger.error(f"初始化知识库组件失败: {str(e)}")
+                    traced_failure(trace, 'kb_error')
                     yield f"初始化知识库组件时出错: {str(e)}\n可能需要安装必要的依赖包。"
                     return
                     
+            except AgentError:
+                raise
             except Exception as e:
                 logger.error(f"知识库流式响应失败: {str(e)}")
+                traced_failure(trace, 'kb_error')
                 yield "抱歉，在查询知识库时遇到问题。请稍后再试。"
 
-    async def get_kg_streaming_response(self, messages: List[Dict[str, str]], model=None) -> AsyncGenerator[str, None]:
+    async def get_kg_streaming_response(self, messages: List[Dict[str, str]], model=None, trace=None) -> AsyncGenerator[str, None]:
         """
         基于知识图谱的问答响应生成器
         
@@ -337,6 +373,7 @@ class AiHubMixLLM:
         try:
             # 验证消息格式
             if not messages or not isinstance(messages, list):
+                traced_failure(trace, 'invalid_question')
                 yield "消息格式错误，请提供有效的对话历史。"
                 return
                 
@@ -348,6 +385,7 @@ class AiHubMixLLM:
                     break
                     
             if not last_message:
+                traced_failure(trace, 'invalid_question')
                 yield "未找到有效的用户问题，请重新提问。"
                 return
             
@@ -356,19 +394,25 @@ class AiHubMixLLM:
             
             try:
                 # 生成Cypher查询 - 异步执行
+                await report(trace, 'tool.started', name='cypher.generate')
                 cypher_query = await cypher_generator.generate_cypher(last_message)
                 logger.info(f"生成的Cypher查询语句: {cypher_query}")
                 
                 if not cypher_query:
+                    traced_failure(trace, 'cypher_generation')
                     yield "无法生成有效的查询语句，请重新提问。"
                     return
+                await report(trace, 'tool.finished', name='cypher.generate', status='ok')
                     
                 # 初始化知识图谱连接
+                await report(trace, 'tool.started', name='neo4j.query')
                 kg = KnowledgeGraph()
                 
                 try:
                     # 执行查询 - 可能是阻塞操作，但KnowledgeGraph类已经使用异步实现
                     results = await kg.execute_query(cypher_query)
+                    await report(trace, 'tool.finished', name='neo4j.query',
+                                 status='ok' if results else 'empty', hits=len(results or []))
                     logger.info(f"查询结果: {results}")
                     
                     # 允许其他请求处理
@@ -376,6 +420,7 @@ class AiHubMixLLM:
                     
                     # 格式化查询结果
                     formatted_results = await kg.format_results(results)
+                    await report(trace, 'context.retrieved', count=len(results or []))
                     logger.info(f"格式化后的结果: {formatted_results}")
                     
                     # 构建完整的消息列表，使用博物馆知识图谱专用提示词
@@ -395,6 +440,7 @@ class AiHubMixLLM:
                     use_model = model or self.model
                     logger.info(f"知识图谱回答使用模型: {use_model}")
                     
+                    await report(trace, 'answer.started')
                     # 使用流式响应生成回答
                     stream = await self.async_client.chat.completions.create(
                         model=use_model,
@@ -418,20 +464,29 @@ class AiHubMixLLM:
                     if not results:
                         yield "抱歉，我暂时无法基于知识图谱回答您的问题。请稍后再试。"
                         
+                except AgentError:
+                    raise
                 except Exception as e:
                     logger.error(f"知识图谱查询失败: {str(e)}")
+                    traced_failure(trace, 'kg_error')
                     yield f"查询知识图谱时出错: {str(e)}"
                     
                 finally:
                     # 关闭知识图谱连接
                     await kg.close()
                     
+            except AgentError:
+                raise
             except Exception as e:
                 logger.error(f"生成Cypher查询失败: {str(e)}")
+                traced_failure(trace, 'cypher_or_graph_error')
                 yield f"生成查询语句时出错: {str(e)}"
                 
+        except AgentError:
+            raise
         except Exception as e:
             logger.error(f"知识图谱问答处理失败: {str(e)}")
+            traced_failure(trace, 'kg_error')
             yield "处理您的问题时遇到错误，请稍后重试。"
 
 # 创建一个单例实例

@@ -1,6 +1,9 @@
 const stages = {
   'run.started':'正在分析问题',
   'decision.finished':'已选择处理方式',
+  'context.ready':'已准备对话上下文',
+  'context.retrieved':'已整理检索结果',
+  'answer.fallback':'切换为普通回答',
   'tool.started':'正在查资料',
   'tool.finished':'已收到检索结果',
   'answer.started':'正在生成回答',
@@ -12,7 +15,20 @@ const stages = {
   'run.cancelled':'已停止',
   'run.failed':'执行失败',
 }
-export function stage(type) {
+const tools = {
+  search_docs:'检索文档',
+  'kb.prepare':'准备知识库组件',
+  'milvus.connect':'连接 Milvus',
+  'embedding.load':'加载 Embedding 模型',
+  'milvus.search':'Milvus 向量检索',
+  'cypher.generate':'生成 Cypher 查询',
+  'neo4j.query':'执行 Neo4j 查询',
+}
+export function toolLabel(name) {
+  return tools[name] || name
+}
+export function stage(type, payload) {
+  if(type === 'tool.started' && payload?.name) return '正在' + toolLabel(payload.name)
   return stages[type] ?? '等待执行'
 }
 
@@ -20,10 +36,13 @@ export function describe(event) {
   const {type, payload:p} = event
   switch(type) {
     case 'run.started': return '开始分析问题'
-    case 'decision.finished': return {search_docs:'选择检索馆藏资料', greet:'识别为问候，无需检索',clarify:'需要补充信息，无需检索'}[p.name] || stage(type)
+    case 'decision.finished': return {search_docs:'选择检索会话资料', greet:'识别为问候，无需检索',clarify:'需要补充信息，无需检索'}[p.name] || stage(type)
+    case 'context.ready': return '准备对话上下文 · ' + p.count + ' 条消息'
+    case 'context.retrieved': return '整理检索结果 · ' + p.count + ' 条'
     case 'tool.started': return '调用工具 · ' + p.name
-    case 'tool.finished': return p.name + ' · ' + ({error:'调用失败',timeout:'调用超时',empty:'未命中'}[p.status] ?? '命中 ' + p.hits + ' 条资料')
-    case 'answer.started': return '开始依据资料生成回答'
+    case 'tool.finished': return p.name + ' · ' + ({error:'调用失败',timeout:'调用超时',empty:'未命中'}[p.status] ?? (p.hits == null ? '执行完成' : '命中 ' + p.hits + ' 条资料'))
+    case 'answer.fallback': return '知识库无命中，切换为普通回答'
+    case 'answer.started': return '开始生成回答'
     case 'answer.validated': return '格式与引用编号校验通过 · 引用 ' + p.hits + ' 条'
     case 'evidence.ready': return '整理原文 · ' + p.evidence.map(e=>e.title).join('、')
     case 'answer.delta': return '输出回答'

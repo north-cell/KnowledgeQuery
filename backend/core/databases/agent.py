@@ -47,3 +47,19 @@ class Event(Base):
     type = Column(String(32), nullable=False)
     payload_json = Column(JSON, nullable=False)
     created_at = Column(DateTime, nullable=False, index=True)
+
+
+class Document(Base):
+    __tablename__ = 'agent_documents'
+    id = Column(String(32), primary_key=True)
+    session_id = Column(Integer, ForeignKey('chat_sessions.id', ondelete='CASCADE'), nullable=False, index=True)
+    filename = Column(String(255), nullable=False)
+    revision = Column(String(64), nullable=False)
+    size_bytes = Column(Integer, nullable=False)
+    chunks_json = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False)
+
+    def public(self):
+        return dict(id=self.id, filename=self.filename, size_bytes=self.size_bytes,
+                    chunk_count=len(self.chunks_json),
+                    created_at=self.created_at.isoformat() + 'Z')
