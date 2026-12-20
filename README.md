@@ -47,12 +47,7 @@ docker --version
 docker compose version
 ```
 
-如果使用收到的源码压缩包，解压后进入包含本 README 的 `KnowledgeQuery` 目录即可。如果有 GitHub 仓库访问权限，也可执行：
-
-```powershell
-git clone https://github.com/north-cell/KnowledgeQuery.git
-cd KnowledgeQuery
-```
+将收到的源码压缩包解压，然后进入包含本 README 的 `KnowledgeQuery` 目录。
 
 ### 2.2 创建自己的环境配置
 
