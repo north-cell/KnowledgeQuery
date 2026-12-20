@@ -1,209 +1,362 @@
+# KnowledgeQuery · 宫阙问知
 
+面向博物馆文化遗产的多模式知识问答系统，采用 Vue 3 + FastAPI 前后端分离架构。支持普通问答、知识库问答、知识图谱问答和带原文引用的文档问答 Agent。
 
-# 👾 KnowledgeQuery — 知识问答子系统
+## 1. 项目功能
 
-## 🚀 项目介绍 (Project Overview)
+| 模式 | 功能 |
+| --- | --- |
+| 普通问答 | 通过 OpenAI 兼容的大模型服务进行对话 |
+| 知识库问答 | 选择公共或个人知识库，检索资料后生成回答 |
+| 知识图谱问答 | 将问题转换为 Cypher，使用 Neo4j 中的文物和博物馆数据辅助回答 |
+| 文档问答（Agent） | 支持知识库与会话附件，展示执行过程、引用原文、取消和历史回放 |
+| 知识库管理 | 创建个人库、上传与解析文件、预览片段、同名更新和删除 |
 
-KnowledgeQuery 是一个融合多模式的博物馆智能问答助手，旨在运用前沿人工智能技术，为博物馆参观者及研究人员提供一个高效、精准、友好的知识获取与智能交互平台。本系统成功实现了基础聊天、知识库问答 (RAG)、知识图谱问答和文档问答四种模式，以满足不同场景下的用户需求，并支持流畅的实时交互体验。
+```mermaid
+flowchart LR
+    UI["Vue 3 前端"] --> API["FastAPI 后端"]
+    API --> DB["MySQL<br/>用户、会话、知识库、文档"]
+    API --> RAG["统一 RAG 检索"]
+    RAG --> VDB["Milvus<br/>向量索引"]
+    API --> KG["Neo4j<br/>文物知识图谱"]
+    API --> LLM["OpenAI 兼容模型服务"]
+```
 
-## 文档问答（Agent）
+目前的 RAG 支持 BM25、向量检索、RRF 混合检索、可选 CrossEncoder 重排，以及复合问题拆分。项目随附的公开样本包括国博知识库的 100 个文档片段，以及 `british-museum.csv` 中的 1421 条馆藏记录。MySQL 用户和聊天记录、完整 Neo4j 数据库、已有向量索引与本地模型文件均由各部署环境独立建立。
 
-在隔离开发环境中使用模拟账户。沿用 `backend/.env` 的 MySQL、JWT 和模型配置，先备份开发库。使用 MySQL 8、InnoDB 和 utf8mb4。以下命令从项目根目录开始，在 PowerShell 中执行。
+## 2. 在新电脑上部署
+
+以下以 Windows PowerShell 为主，也提供 Linux/macOS 的主要命令。所有服务默认仅在本机运行，适合开发、课程展示和试用。
+
+### 2.1 准备环境
+
+| 软件 | 建议版本 |
+| --- | --- |
+| Python | 3.12.x（已验证 3.12.8） |
+| Node.js | 22.x LTS（已验证 22.15.0） |
+| Docker Desktop / Docker Engine | 安装 Docker Compose V2，Windows 使用 WSL 2 后端 |
+| 硬件 | 建议 16 GB 及以上内存，并预留足够的 Docker 镜像、Python 依赖和模型磁盘空间 |
+
+确认以下命令可以运行：
+
+```powershell
+python --version
+node --version
+npm --version
+docker --version
+docker compose version
+```
+
+如果使用收到的源码压缩包，解压后进入包含本 README 的 `KnowledgeQuery` 目录即可。如果有 GitHub 仓库访问权限，也可执行：
+
+```powershell
+git clone https://github.com/north-cell/KnowledgeQuery.git
+cd KnowledgeQuery
+```
+
+### 2.2 创建自己的环境配置
+
+在项目根目录执行：
+
+```powershell
+Copy-Item backend/.env.example backend/.env
+Copy-Item frontend/.env.example frontend/.env
+```
+
+Linux/macOS 对应命令：
+
+```bash
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+```
+
+编辑 `backend/.env`，替换模板中的占位值。MySQL 密码、Neo4j 密码、JWT 签名密钥建议分别独立生成。执行下列命令可获得一个随机十六进制字符串，重复运行可生成互不相同的值：
+
+```powershell
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+重要配置如下（完整字段已写入模板）。
+
+| 配置项 | 说明 |
+| --- | --- |
+| `MYSQL_IP` / `MYSQL_PORT` | 默认 `127.0.0.1:3306` |
+| `MYSQL_BASE` / `MYSQL_USER` | 默认 `knowledge_query_db` / `knowledgequery`，Compose 首次启动会创建 |
+| `MYSQL_PASSWORD` | 自己生成的数据库应用账户密码 |
+| `SECRET_KEY` | 自己生成的 JWT 签名密钥 |
+| `AIHUBMIX_API_KEY` | 自己的 OpenAI 兼容服务 API Key |
+| `AIHUBMIX_BASE_URL` | 服务商提供的 OpenAI 兼容入口，模板使用 `https://aihubmix.com/v1` |
+| `AIHUBMIX_MODEL` | 模型标识，当前前端普通问答、知识库问答及图谱问答的选择项为 `deepseek-flash` |
+| `MILVUS_HOST` / `MILVUS_PORT` | 默认 `127.0.0.1:19530` |
+| `RAG_MILVUS_URI` | 默认留空，表示连接 Docker 中的 Milvus Standalone |
+| `RAG_COLLECTION` | M2 集合 `knowledgequery_m2_minilm_cosine_v1`，由主项目创建 |
+| `NEO4J_URI` / `NEO4J_USERNAME` | 默认 `bolt://127.0.0.1:7687` / `neo4j` |
+| `NEO4J_PASSWORD` | 自己生成的 Neo4j 密码，至少 8 个字符 |
+
+使用 AIHubMix 时可参考其 [OpenAI SDK 接入说明](https://aihubmix.com/apps/openai-python)。其他兼容服务也可以使用，需填写该服务支持的模型标识。如果模型服务不支持 `deepseek-flash`，同时调整 `frontend/src/components/chat/ChatMain.vue` 中的 `availableModels`。
+
+如果暂时没有 API Key，可以先设置 `AGENT_DEMO=true`、`RAG_BUILD_DENSE=false`，使用本地关键词检索体验「文档问答」。普通问答、知识库问答和图谱问答的在线生成仍需要可用的模型服务。
+
+`frontend/.env` 默认内容为：
+
+```dotenv
+VITE_APP_BASE_URL=http://127.0.0.1:9988/v1/api
+```
+
+前端环境变量会进入浏览器，API Key 只放在后端环境变量里。
+
+### 2.3 使用 Docker Compose 启动数据库
+
+启动 Docker Desktop，确认未运行其他占用 3306、19530、9091、7474、7687 端口的服务。已有数据库服务时可直接使用其连接参数。
+
+在项目根目录运行：
+
+```powershell
+docker compose --env-file backend/.env up -d
+docker compose --env-file backend/.env ps
+```
+
+根目录的 [compose.yaml](compose.yaml) 会自动启动以下服务，并使用 Docker 命名卷保存数据库。
+
+| 服务 | 版本 | 本机地址 |
+| --- | --- | --- |
+| MySQL | 8.0.31 | 127.0.0.1:3306 |
+| Milvus Standalone | 2.4.4 | 127.0.0.1:19530 |
+| Neo4j | 5.26.34 | 127.0.0.1:7474（浏览器）、7687（Bolt） |
+| etcd、MinIO | Milvus 配套版本 | Compose 内部网络 |
+
+等待 MySQL、Milvus 服务显示 healthy，并确认可以打开 Neo4j Browser。首次下载 Docker 镜像可能需要几分钟。Neo4j 地址为 [http://127.0.0.1:7474](http://127.0.0.1:7474)。
+
+配置文件中的 MySQL 普通应用用户和数据库、Neo4j 登录密码仅在空数据卷首次初始化时生效。已有数据卷时须使用对应的现有账户。不要在已有开发库上盲目重复创建容器。
+
+### 2.4 安装后端依赖
+
+打开一个终端，进入 `backend`：
 
 ```powershell
 cd backend
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install --upgrade pip
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Linux/macOS：
+
+```bash
+cd backend
+python3.12 -m venv venv
+./venv/bin/python -m pip install --upgrade pip
+./venv/bin/python -m pip install -r requirements.txt
+```
+
+后续所有后端命令都从 `backend` 目录运行。使用 Linux/macOS 时，将示例中的 `.\venv\Scripts\python.exe` 替换为 `./venv/bin/python`。
+
+### 2.5 初始化 MySQL 并构建公共知识库
+
+首先完成数据库迁移：
+
+```powershell
 .\venv\Scripts\python.exe -m core.databases.migrate_agent
+```
+
+向量化使用本地 multilingual MiniLM 模型，首次运行时需要下载。若采用默认的 `RAG_BUILD_DENSE=true`，先执行：
+
+```powershell
+.\venv\Scripts\python.exe -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')"
+```
+
+模型默认缓存于当前用户的 Hugging Face 缓存目录。后端入库时使用本地缓存，因此首次下载必须完成。若网络暂时无法下载，可先设置 `RAG_BUILD_DENSE=false` 和 `RETRIEVER_MODE=lexical`，使用关键词模式即可体验；后续下载模型并恢复 true，再运行入库命令构建向量。
+
+检查并导入公共资料：
+
+```powershell
+.\venv\Scripts\python.exe -m services.knowledgebase.ingest --dry-run
 .\venv\Scripts\python.exe -m services.knowledgebase.ingest
+```
+
+预计得到 100 个片段，状态为 `ready`。使用向量入库时会看到 `dense_ready=True`。重复导入同一文件会跳过已存在的有效版本，无需单独启动 RAG Demo 或手动创建 Milvus 集合。
+
+### 2.6 初始化 Neo4j 样例知识图谱
+
+仅使用普通问答、文档问答和知识库问答时，可以跳过此步骤。新部署的 Neo4j 默认没有文物数据，若需体验知识图谱问答，可将项目附带的公开 CSV 导入空图数据库。
+
+打开 [Neo4j Browser](http://127.0.0.1:7474)，使用 `neo4j` 及自己配置的 `NEO4J_PASSWORD` 登录。Compose 已将 `british-museum.csv` 挂载到导入目录。复制以下 Cypher 并执行：
+
+```cypher
+LOAD CSV WITH HEADERS FROM 'file:///british-museum.csv' AS row
+WITH row, linenumber() AS sourceRow
+MERGE (m:Museum {museum_name: '大英博物馆 (British Museum)'})
+MERGE (r:CulturalRelic {source: 'british-museum.csv', source_row: sourceRow})
+SET r.name = coalesce(row.name, ''),
+    r.dynasty = coalesce(row.dynasty, ''),
+    r.type = coalesce(row.type, ''),
+    r.description = coalesce(row.description, ''),
+    r.author = coalesce(row.Author, ''),
+    r.size = coalesce(row.size, ''),
+    r.material_name = coalesce(row.materials, ''),
+    r.matrials = coalesce(row.materials, ''),
+    r.entry_time = coalesce(row.entry_time, '')
+MERGE (r)-[:所在博物馆]->(m)
+FOREACH (ignored IN CASE
+  WHEN coalesce(row.`图片URL`, '') STARTS WITH 'http' THEN [1] ELSE [] END |
+  MERGE (i:Image {img_url: row.`图片URL`})
+  SET i.description = coalesce(row.name, '')
+  MERGE (r)-[:HAS_IMAGE]->(i)
+)
+```
+
+导入后查询记录数（应为 1421）：
+
+```cypher
+MATCH (r:CulturalRelic {source: 'british-museum.csv'})
+RETURN count(r) AS imported_count
+```
+
+该步骤构建的是仓库中提供的样例图谱。需要完整的其他馆藏图谱时，请取得合规的数据集或原数据库备份，使用 Neo4j 对应的恢复方式导入。
+
+### 2.7 启动后端
+
+保持 Docker 数据库运行，在 `backend` 目录启动：
+
+```powershell
 .\venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 9988
 ```
 
-另开终端，在 `frontend` 设置 `VITE_APP_BASE_URL=http://127.0.0.1:9988/v1/api` 并运行 `npm run dev`。登录后进入「知识库管理」，可查看公共资料库、创建个人知识库和上传文档。「知识库问答」和「文档问答」可选择已有知识库，「文档问答」也支持临时会话附件。点击引用按钮可查看文件名、文字位置和原文片段，点击「执行过程」可回看检索与生成状态。Esc 关闭原文，停止会向服务端发送取消请求。每轮独立检索，追问时请写明主题。
+打开 [http://127.0.0.1:9988/docs](http://127.0.0.1:9988/docs)，可以查看 FastAPI Swagger 接口文档。
 
-- 每个会话最多 5 个临时附件，支持 TXT、Markdown、PDF 和 DOCX，单文件最大 10 MB，最多 300 页 PDF 或 30 万字符。扫描 PDF 需先 OCR。提取文本存入本会话的数据库记录，按账户隔离。移除文件后，新问题无法检索该文件，历史引用显示原文已移除，聊天正文保留。向在线模型发送个人资料前须明确同意。
-- 默认单实例、单 worker。重启将遗留的排队或运行中请求标为失败。事件可续读 24 小时，过期后通过运行详情读取最终答案和引用。
-- `AGENT_DEMO=true` 使用本地摘录演示，文档问答不请求外部模型。真实模式默认 `AGENT_DECISION_MODE=native`，若提供商不支持工具调用，可设置为 `json`。后端运行 `python -m core.agent.probe` 可用公开方鼎题检查模型能力，会产生模型调用。
-- 迁移会检查旧表结构，登记版本并增加运行、证据、事件、会话文档及知识库相关表。回退时设置 `AGENT_ENABLED=false` 并重启，保留表和历史。开发来源由 `DEV_ORIGINS` 指定，多个来源用逗号分隔。未验证的密码重置和相关校验入口已停用。
-- 后端离线回归用 `python -m unittest discover -s test`。在本机 MySQL 上另跑 `python -m unittest discover -s integration`，测试会创建并清理随机命名的独立数据库，需要建库和删库权限。
-- 前端运行 `npm test` 和 `npm run build`。装有 playwright-core、Edge 和 Playwright FFmpeg 时，可运行 `node e2e/guide.cjs`，以模拟接口生成 `docs/agent-demo/` 下的截图与录屏。
+### 2.8 启动前端
 
-## M2 知识库与 RAG
+另开一个终端，从项目根目录执行：
 
-公共库首次导入可先运行 `python -m services.knowledgebase.ingest --dry-run` 检查条目。重复导入同一内容会跳过。个人库每库最多 20 个就绪文档，单文件最大 2 MB。上传同名新文件时，只有新版本全部完成入库后才替换旧版本。公共库仅管理员可修改。个人库按账号隔离。
-
-在 `backend/.env` 配置检索方式。开发集对照中启用了馆方术语扩展的 BM25 表现最好，因此默认模式为 `lexical`。Milvus 向量索引可独立构建并用于 `dense` 或 `hybrid` 模式；已有的 Demo 集合继续保留。
-
-```ini
-RETRIEVER_MODE=lexical
-RAG_BUILD_DENSE=true
-RAG_COLLECTION=knowledgequery_m2_minilm_cosine_v1
-# 已启动 Milvus 服务时沿用 MILVUS_HOST、MILVUS_PORT、MILVUS_DATABASE。
-# 也可使用本地 Milvus Lite（单实例），先在 backend 创建 data 目录：
-# RAG_MILVUS_URI=data/rag_m2.db
-# 已下载的单分数 CrossEncoder 模型路径（可选）：
-# RAG_RERANK_MODEL=data/reranker_mmarco
+```powershell
+cd frontend
+npm ci
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-向量模式使用本地缓存的 `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`（384 维，COSINE）。首次建向量索引前请准备模型。若之前仅入库关键词，可重新导入同一文档构建新索引。切换检索模式后重启后端。文档问答中的临时附件使用统一 BM25 检索逻辑，长期使用的资料可上传至个人库以构建向量索引。
+浏览器访问 [http://127.0.0.1:5173](http://127.0.0.1:5173)。首次使用须注册本地账号，手机号及身份证字段请使用仅用于本地演示的模拟信息。
 
-在 `backend` 运行回归实验，逐题结果存入 `reports/`：
+## 3. 使用示例
+
+1. 登录后进入左侧「知识库管理」，查看已导入的「国博公共资料库」，也可创建个人知识库并上传资料。
+2. 在「知识库问答」或「文档问答」中选择国博公共资料库，提问“司母戊鼎有多重？”。使用在线模型时可得到基于资料的回答。
+3. 「文档问答」可点击引用查看原文，点击执行过程查看工具调用状态，也可上传临时会话附件。
+4. 提问“司母戊鼎有多重，明天还能预约几张票？”可体验复合检索及缺少资料时的回答。
+5. 导入 Neo4j 样例图谱后，在「知识图谱问答」提问“大英博物馆收藏了哪些明代瓷器？”。
+6. 个人知识库支持 TXT、Markdown、PDF、DOCX，单文件最大 2 MB。会话临时附件最大 10 MB、每个会话最多 5 个。扫描版 PDF 需要先进行 OCR。使用在线模型时，发送个人资料片段前需明确同意。
+
+默认管理员维护公共知识库。普通用户注册后可自行创建个人库。公共库的初始导入使用上文的本地命令。
+
+## 4. 检索配置与算法实验
+
+修改 `backend/.env` 后重启后端。
+
+| 配置 | 说明 |
+| --- | --- |
+| `RETRIEVER_MODE=lexical` | 默认 BM25 + 馆方术语扩展及问题拆分 |
+| `RETRIEVER_MODE=dense` | Milvus 向量检索，需要已构建的向量索引 |
+| `RETRIEVER_MODE=hybrid` | BM25 与 Milvus 向量检索，采用 RRF 融合排名 |
+| `RAG_BUILD_DENSE=true` | 在入库时构建向量索引，即使当前使用关键词模式 |
+| `RAG_RERANK_MODEL=` | 留空关闭重排，填写本地 CrossEncoder 模型目录即可启用 |
+
+如需启用重排，可以下载已验证的多语言模型至 `backend/data/reranker_mmarco`：
+
+```powershell
+.\venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download; snapshot_download('cross-encoder/mmarco-mMiniLMv2-L12-H384-v1', local_dir='data/reranker_mmarco', allow_patterns=['config.json','model.safetensors','sentencepiece.bpe.model','special_tokens_map.json','tokenizer.json','tokenizer_config.json'])"
+```
+
+设置 `RAG_RERANK_MODEL=data/reranker_mmarco` 后重启。该模型权重约 470 MB，可根据实验需求启用。
+
+算法独立实验仍可使用 Milvus Lite。设置 `RAG_MILVUS_URI` 为独立本地文件路径，例如 `data/rag_m2.db`，并确保其向量索引和 MySQL 中的有效片段对应。首次切换存储后需要重建索引。
+
+在 `backend` 目录运行检索对照：
 
 ```powershell
 .\venv\Scripts\python.exe test/rag_recall/compare.py --mode lexical
 .\venv\Scripts\python.exe test/rag_recall/compare.py --mode dense
 .\venv\Scripts\python.exe test/rag_recall/compare.py --mode hybrid --split --expand
 .\venv\Scripts\python.exe test/rag_recall/compare.py --mode lexical --split --expand
-# 已缓存 CrossEncoder 后可添加 --rerank-model 模型目录
-.\venv\Scripts\python.exe test/rag_recall/answer_check.py
+.\venv\Scripts\python.exe test/rag_recall/compare.py --mode hybrid --rerank-model data/reranker_mmarco
 ```
 
-最后一条命令使用线上模型评测 12 道资料不足题及 1 道部分有答案的题，只发送公共样本资料。前端构建后可运行 `node e2e/knowledge.cjs` 验证知识库页面及两个问答入口的请求参数。
+实验输出位于本地 `backend/reports/`。在当前 30 道开发题中，优化 BM25 的证据找齐率为 30/30，因此默认采用关键词检索；混合检索与重排序可继续用于后续实验。开发集表现不代表独立测试集的准确率。
 
-## ✨ 核心功能 (Core Features)
-- [x] 🧩 基础聊天模式
-    *   与多种大语言模型直接进行开放式闲聊。
-    *   支持上下文理解和多轮交互，提供连贯的对话体验。
-    *   答案实时流式生成并逐步展示，支持 Markdown 格式化输出。
-    *   后端采用并发处理能力，避免请求阻塞。
+## 5. 常用检查和故障排查
 
-- [x] 📂  知识库问答
-    *   在项目内创建知识库、管理文档与索引，支持公共资料和个人资料。
-    *   通过检索相关文本片段作为 LLM 的上下文，有效减少幻觉，使回答更忠实于原文。
-    *   支持 BM25 关键词检索、Milvus 向量检索、RRF 混合检索和可选 Rerank。
+| 现象 | 检查项 |
+| --- | --- |
+| 后端启动失败 | 确认在 `backend` 目录运行、`.env` 已创建、依赖已安装、MySQL 正常。首次运行必须完成迁移 |
+| Docker 容器启动失败 | 使用 `docker compose --env-file backend/.env ps` 查看服务状态，检查端口冲突和 Docker 磁盘空间 |
+| 文档入库失败 | 检查 Milvus 是否 healthy，以及 multilingual MiniLM 是否已缓存；若不需要向量，暂时关闭 `RAG_BUILD_DENSE` |
+| 模型无法回答 | 检查服务商的 Base URL、API Key、模型标识和账户可用额度 |
+| Agent 工具调用格式不兼容 | 确认供应商支持工具调用，必要时设置 `AGENT_DECISION_MODE=json` |
+| 前端请求失败 | 检查 `frontend/.env` 的 API 地址包含 `/v1/api`，确认后端位于 9988 端口 |
+| 知识图谱查询为空 | 确认已导入 CSV，检查 Neo4j 中的 `CulturalRelic` 和 `Museum` 节点 |
+| 修改环境配置后未生效 | 重启后端或 Vite 开发服务器；Docker 数据库已有数据卷时需使用原登录凭据 |
 
-- [x] 🌐 知识图谱问答
-    *   利用构建的博物馆知识图谱（包含 17000+ 展品信息）进行深度查询与智能推理。
-    *   将自然语言问题转换为 Cypher 查询语句，实现图谱的精准检索。
-    *   结合图谱查询结果和 LLM 的理解能力，生成结构化、信息丰富的答案。
+运行后端离线单测：
 
-## 🛠️ 技术栈 (Technical Stack)
+```powershell
+cd backend
+.\venv\Scripts\python.exe -m unittest discover -s test
+```
 
-*   **前端 (Frontend)**: `Vue 3` - 构建现代化、响应式的用户交互界面。
-*   **后端 (Backend)**: `FastAPI (Python)` - 提供高性能、异步的 API 服务，支持快速迭代。
-*   **关系型数据库 (Relational Database)**: `MySQL` - 存储用户数据、会话历史等结构化信息。
-*   **向量数据库 (Vector Database)**: `Milvus` - 高效存储与检索文本向量，支撑 RAG 功能。
-*   **图数据库 (Graph Database)**: `Neo4j` - 构建和查询知识图谱，实现复杂关系分析。
+MySQL 集成测试会创建、迁移并清理独立的临时数据库，需单独使用具有建库/删库权限的本地开发数据库账号：
 
-## ⚙️ 快速开始 (Getting Started)
+```powershell
+.\venv\Scripts\python.exe -m unittest discover -s integration
+```
 
-### 📦 后端启动 (Backend Setup)
+另在 `frontend` 运行：
 
-1.  **克隆项目仓库 (Clone the repository):**
-    
-    
-2.  **进入后端目录 (Navigate to the backend directory):**
-    ```bash
-    cd backend
-    ```
+```powershell
+npm test
+npm run build
+```
 
-3.  **创建并激活虚拟环境 (Create and activate a virtual environment):**
-    ```bash
-    python3 -m venv venv
-    # Linux/macOS
-    source venv/bin/activate
-    # Windows (Command Prompt)
-    venv\Scripts\activate
-    # Windows (PowerShell)
-    .\venv\Scripts\Activate.ps1
-    ```
+停止项目时，在前端和后端终端按 Ctrl+C，再于项目根目录执行：
 
-4.  **安装依赖 (Install dependencies):**
-    ```bash
-    pip install --upgrade pip
-    pip install -r requirements.txt
-    ```
+```powershell
+docker compose --env-file backend/.env stop
+```
 
-5.  **配置 `.env` 文件 (Configure the `.env` file):**
-    复制 `.env_copy` 文件并重命名为 `.env`：
-    ```bash
-    cp .env_copy .env
-    ```
-    然后使用文本编辑器（如 `vim` 或 `nano`）打开 `.env` 文件，根据您的环境配置以下变量：
-    ```ini
-    # 数据库配置 (Database Configuration)
-    # 请确保MySQL、Milvus、Neo4j服务正在运行，并填写正确的连接信息
-    MYSQL_IP=localhost
-    MYSQL_PORT=3306
-    MYSQL_BASE=knowledge_query_db # 您的数据库名称
-    MYSQL_USER=root
-    MYSQL_PASSWORD=your_mysql_password
-    
-    # JWT设置 (JWT Settings)
-    SECRET_KEY=your_very_secret_key_for_jwt_signing # 请替换为随机且足够复杂的密钥
-    
-    # 大模型API配置 (LLM API Configuration)
-    # 访问 AIHubMix 获取 API Key 和 Base URL
-    AIHUBMIX_API_KEY=your_aihubmix_api_key
-    AIHUBMIX_BASE_URL=https://api.aihubmix.com/v1
-    AIHUBMIX_MODEL=gemini-2.5-flash-preview-04-17 # 默认模型，可在前端切换
-    
-    # Milvus配置 (Milvus Configuration)
-    MILVUS_HOST=localhost
-    MILVUS_PORT=19530
-    MILVUS_DATABASE=default # 默认数据库
-    MILVUS_COLLECTION=museum_knowledge # 知识库集合名称
-    
-    # Neo4j配置 (Neo4j Configuration)
-    NEO4J_URI=bolt://localhost:7687
-    NEO4J_USERNAME=neo4j
-    NEO4J_PASSWORD=your_neo4j_password # 您的Neo4j密码
-    NEO4J_MAX_CONNECTION_LIFETIME=300 # 连接生命周期 (秒)
-    NEO4J_MAX_CONNECTION_POOL_SIZE=100 # 连接池大小
-    NEO4J_CONNECTION_TIMEOUT=10 # 连接超时 (秒)
-    ```
+Docker 命名卷会继续保存数据。再次开发时启动数据库，再分别启动前后端。
 
-6.  **运行后端服务 (Run the backend service):**
-    ```bash
-    uvicorn main:app --reload --port 9988
-    ```
-    后端服务将在 `http://localhost:9988` 运行。
+## 6. 项目目录
 
-### 💻 前端部署 (Frontend Setup)
+```text
+KnowledgeQuery/
+├── compose.yaml                    # 本机数据库 Docker Compose
+├── backend/
+│   ├── .env.example                # 后端环境变量模板
+│   ├── api/                        # FastAPI 路由
+│   ├── core/                       # 数据库、认证、模型、Agent 和检索实现
+│   ├── services/                   # 业务逻辑和知识库入库服务
+│   ├── test/                       # 单测及 RAG、知识图谱实验
+│   ├── integration/                # 数据库集成测试
+│   ├── main.py
+│   └── requirements.txt
+├── frontend/
+│   ├── .env.example                # 前端接口地址模板
+│   ├── src/
+│   ├── package.json
+│   └── package-lock.json
+├── algorithm/
+│   ├── Demo_RAG_v2/                # 历史 RAG 实验和国博样本
+│   └── Demo_Graph_v2/              # 历史知识图谱实验
+└── british-museum.csv               # 大英博物馆样例数据
+```
 
-1.  **进入前端目录 (Navigate to the frontend directory):**
-    ```bash
-    cd frontend
-    ```
+## 7. 分享源码与本地数据
 
-2.  **安装依赖 (Install dependencies):**
-    ```bash
-    npm install
-    ```
-    **如果安装依赖时遇到问题，可以尝试以下步骤：**
-    *   **检查 Node.js 和 npm 版本:** 确保它们符合项目要求 (推荐 Node.js v20+)。
-        ```bash
-        node --version
-        npm --version
-        ```
-    *   **切换 npm 源 (Optional):** 如果下载速度慢或报错，可以尝试切换到国内镜像源：
-        ```bash
-        npm config set registry https://registry.npmmirror.com/
-        npm install # 重新安装
-        ```
-    *   **清理缓存并重新安装 (Clean cache and reinstall):**
-        *   **Windows PowerShell:**
-            ```powershell
-            Remove-Item -Recurse -Force node_modules
-            Remove-Item package-lock.json
-            npm cache clean --force
-            npm install
-            ```
-        *   **Windows Command Prompt:**
-            ```cmd
-            rd /s /q node_modules
-            del package-lock.json
-            npm cache clean --force
-            npm install
-            ```
-        *   **Linux/macOS:**
-            ```bash
-            rm -rf node_modules
-            rm package-lock.json
-            npm cache clean --force
-            npm install
-            ```
+给他人分发时，分享当前源码、依赖清单、Docker Compose、公开样本和两份 `.env.example`。实际 `.env`、API Key、Git 历史、本地数据库与 Docker 数据卷、模型缓存、私有文档、聊天历史、测试报告、虚拟环境及 `node_modules` 应留在原开发环境中。
 
-3.  **运行前端开发服务器 (Run the frontend development server):**
-    ```bash
-    npm run dev
-    ```
-    前端应用通常会在 `http://localhost:5173` 或类似端口启动。
+仅打包已审查并提交的当前源码时，可在项目根目录执行：
+
+```powershell
+git archive --format=zip --prefix=KnowledgeQuery/ --output=KnowledgeQuery-source.zip HEAD
+```
+
+此命令使用当前提交的文件，运行前应先确认最新 README、环境模板和 Compose 配置已提交。接收者按照第 2 节重新配置即可建立独立环境。
+
+本项目定位为本地开发及展示。现阶段的注册包含模拟手机号和身份证字段，密码存储及图谱查询机制尚未达到面向公众正式部署的安全要求，请使用测试账号和非敏感资料，并保持数据库与后端的本机监听设置。
