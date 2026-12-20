@@ -22,7 +22,7 @@ function matches(sentence) {
     <h2>{{ item.title }}</h2>
     <blockquote><template v-for="(line,i) in item.excerpt.split(/(?<=[。！？])/)" :key="i"><mark v-if="matches(line)">{{ line }}</mark><template v-else>{{ line }}</template></template></blockquote>
     <small v-if="item.checked_at">资料核对日　{{ item.checked_at }}</small>
-    <a v-for="(url,i) in item.urls?.filter(trusted)" :key="url" :href="url" target="_blank" rel="noopener noreferrer">中国国家博物馆 · 来源 {{ i+1 }} ↗</a>
+    <a v-for="(url,i) in item.urls?.filter(trusted)" :key="url" :href="url" target="_blank" rel="noopener noreferrer">资料来源 {{ i+1 }} ↗</a>
   </aside>
 </template>
 <style scoped>

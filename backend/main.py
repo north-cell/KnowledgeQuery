@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -11,20 +12,25 @@ from api import AccountRouter, ChatRouter, KnowledgeBaseRouter, AgentRouter
 from api.agent import run_error
 from services.agent import RunError, service
 from config.config_info import settings
+from services.knowledgebase import knowledge, KnowledgeError
 
 
 async def expire_events():
     while True:
         await asyncio.sleep(600)
-        service.purge()
+        try:
+            if settings.AGENT_ENABLED:
+                service.purge()
+            await asyncio.to_thread(knowledge.cleanup_pending)
+        except Exception as exc:
+            logging.getLogger(__name__).warning('Background cleanup failed (%s)', type(exc).__name__)
 
 
 @asynccontextmanager
 async def lifespan(app):
-    if not settings.AGENT_ENABLED:
-        yield
-        return
-    service.recover()
+    await asyncio.to_thread(knowledge.recover)
+    if settings.AGENT_ENABLED:
+        service.recover()
     cleanup = asyncio.create_task(expire_events())
     try:
         yield
@@ -46,6 +52,7 @@ app.add_middleware(
     expose_headers=['X-Run-ID'],
 )
 app.add_exception_handler(RunError, run_error)
+app.add_exception_handler(KnowledgeError, run_error)
 
 
 @app.exception_handler(RequestValidationError)

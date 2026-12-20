@@ -14,6 +14,8 @@ from core.agent.model import create_model, DemoModel
 from config.config_info import settings
 from core.agent.contracts import ToolContext, AgentError
 from core.rag.documents import DocumentSource, MAX_DOCUMENTS
+from core.databases.knowledge import RunKnowledge
+from services.knowledgebase import knowledge, KnowledgeService, KnowledgeError, redact
 from .events import ACTIVE, TTL, append, public
 
 logger = logging.getLogger(__name__)
@@ -61,6 +63,7 @@ def history(db, sid):
 class RunService:
     def __init__(self, factory):
         self.db = factory
+        self.knowledge = knowledge if factory is SessionLocal else KnowledgeService(factory)
         self.tasks = {}
 
     def document_session(self, db, uid, sid, lock=False):
@@ -98,10 +101,11 @@ class RunService:
             doc = db.query(Document).filter_by(id=document_id, session_id=sid).first()
             if not doc:
                 raise RunError(404, 'not_found')
+            redact(db, doc.id)
             db.delete(doc)
 
-    def create(self, uid, sid, content, key, model, legacy=False):
-        digest = hashlib.sha256(json.dumps([content, model]).encode()).hexdigest()
+    def create(self, uid, sid, content, key, model, legacy=False, kb_id=None, model_consent=False):
+        digest = hashlib.sha256(json.dumps([content, model] if kb_id is None else [content, model, kb_id, model_consent]).encode()).hexdigest()
         with self.db.begin() as db:
             session = db.query(ChatSession).filter(
                 ChatSession.id == sid, ChatSession.user_id == uid,
@@ -118,13 +122,26 @@ class RunService:
                 raise RunError(409, 'run_active')
             session_type = session.type
             documents = ()
+            passages = None
             messages = []
+            selected_kb = kb_id or ('public' if session_type == 2 else None)
+            if selected_kb and session_type not in (2, 4):
+                raise RunError(422, 'invalid_request')
+            if selected_kb:
+                try:
+                    passages = self.knowledge.snapshot(db, uid, selected_kb,
+                                                       model_consent or (session_type == 4 and model == 'demo'),
+                                                       lock=True)
+                except KnowledgeError as exc:
+                    raise RunError(exc.status, exc.code) from None
             if legacy:
                 messages = [{'role': 'user' if msg.is_user else 'assistant', 'content': msg.content}
                             for msg in db.query(ChatMessage).filter_by(session_id=sid)
                             .order_by(ChatMessage.created_at, ChatMessage.id) if msg.content]
                 messages.append({'role': 'user', 'content': content})
-            else:
+            elif not selected_kb:
+                if model != 'demo' and not model_consent:
+                    raise RunError(403, 'model_consent_required')
                 documents = tuple(DocumentSource(doc.id, doc.filename, doc.revision, doc.chunks_json)
                                   for doc in db.query(Document).filter_by(session_id=sid))
                 if not documents:
@@ -140,7 +157,10 @@ class RunService:
             db.add(Run(id=rid, session_id=sid, user_message_id=msg.id,
                        client_request_id=key, request_hash=digest, status='queued',
                        started_at=datetime.now(timezone.utc).replace(tzinfo=None), model=model))
-        task = asyncio.create_task(self.execute(uid, rid, content, model, documents, session_type, messages))
+            if selected_kb:
+                db.flush()
+                db.add(RunKnowledge(run_id=rid, kb_id=selected_kb))
+        task = asyncio.create_task(self.execute(uid, rid, content, model, documents, session_type, messages, passages))
         self.tasks[rid] = task
         task.add_done_callback(lambda _: self.tasks.pop(rid, None))
         return dict(run_id=rid, status='queued')
@@ -220,7 +240,7 @@ class RunService:
             append(db, run, 'run.' + status, dict(error_code=error) if error else {})
             return True
 
-    async def execute(self, uid, rid, content, model, documents, session_type=4, messages=None):
+    async def execute(self, uid, rid, content, model, documents, session_type=4, messages=None, passages=None):
         active_tool = None
 
         async def emit(kind, payload):
@@ -253,7 +273,8 @@ class RunService:
                 run.status = 'running'
                 append(db, run, 'run.started', {})
             if session_type == 4:
-                context = ToolContext(user_id=uid, allowed_kbs=frozenset({'uploads'}), documents=documents)
+                context = ToolContext(user_id=uid, allowed_kbs=frozenset({'uploads'}), documents=documents,
+                                      passages=passages, retriever=self.knowledge.search if passages is not None else None)
                 result = await asyncio.wait_for(run_once(content, make_model(model), context, emit), 60)
                 self.finish(rid, 'completed', result)
             else:
@@ -266,7 +287,8 @@ class RunService:
                 await trace('context.ready', count=len(messages))
                 parts, buffer = [], ''
                 last_emit = None
-                async for chunk in generator(messages, model=model, trace=trace):
+                options = dict(passages=passages, retriever=self.knowledge.search) if session_type == 2 else {}
+                async for chunk in generator(messages, model=model, trace=trace, **options):
                     if not chunk:
                         continue
                     parts.append(chunk)

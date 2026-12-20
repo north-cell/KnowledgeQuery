@@ -6,6 +6,7 @@ const props = defineProps({
   busy:Boolean, active:Boolean, attachmentDisabled:Boolean,
   documents:{type:Array, default:()=>[]}, documentsReady:Boolean,
   documentError:String, uploadingName:String,
+  showAttachments:{type:Boolean, default:true},
   placeholder:{type:String, default:'提出你的文档问题…'}
 })
 const emit = defineEmits(['send','stop','files','remove','reload'])
@@ -22,7 +23,7 @@ function submit(e) {
 </script>
 <template>
   <form @submit="submit">
-    <div v-if="documents.length || uploadingName" class="attachments" aria-label="会话附件">
+    <div v-if="showAttachments && (documents.length || uploadingName)" class="attachments" aria-label="会话附件">
       <div v-for="document in documents" :key="document.id" class="file-card">
         <div class="file-icon"><el-icon><Document /></el-icon></div>
         <div class="file-info">
@@ -43,7 +44,7 @@ function submit(e) {
     </p>
     <textarea ref="input" rows="2" v-model="draft" maxlength="2000" aria-label="文档问题" :placeholder="placeholder" @keydown.enter.exact="submit" />
     <div class="composer-actions">
-      <div class="attachment-tools">
+      <div v-if="showAttachments" class="attachment-tools">
         <AttachmentButton :disabled="attachmentDisabled || documents.length>=5" @files="emit('files',$event)" />
         <span class="attachment-label" v-if="!documentsReady && !documentError">正在加载文件…</span>
         <span class="attachment-label" v-else-if="documents.length">{{ documents.length }} / 5 个文件</span>
@@ -61,7 +62,7 @@ textarea:focus {outline:none}
 .composer-actions,.attachment-tools {display:flex;align-items:center;gap:9px;min-width:0}
 .composer-actions {justify-content:space-between}
 .attachment-label {color:#786651;font-size:12px;line-height:1.3}
-.send {display:grid;place-items:center;flex:none;width:40px;height:40px;background:var(--cinnabar);color:white;border:0;border-radius:50%;cursor:pointer;font-size:20px}
+.send {display:grid;place-items:center;flex:none;width:40px;height:40px;margin-left:auto;background:var(--cinnabar);color:white;border:0;border-radius:50%;cursor:pointer;font-size:20px}
 .send:hover:not(:disabled) {background:#79261e}
 .attachments {display:flex;gap:8px;overflow-x:auto;padding:2px 0 5px}
 .file-card {display:flex;align-items:center;gap:8px;flex:0 0 210px;max-width:100%;min-width:0;border:1px solid #decbb0;border-radius:8px;padding:8px;background:#faf2e5}

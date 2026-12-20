@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from core.rag.documents import DocumentSource
+from core.rag.base import Passage
 
 
 class AgentError(Exception):
@@ -23,6 +24,8 @@ class ToolContext:
     deadline: float = field(default_factory=lambda: monotonic() + 60)
     source: Path = Path(__file__).resolve().parents[3] / 'algorithm/Demo_RAG_v2/故宫国博.txt'
     documents: tuple[DocumentSource, ...] | None = None
+    passages: tuple[Passage, ...] | None = None
+    retriever: object | None = None
 
 
 class Contract(BaseModel):
@@ -32,6 +35,7 @@ class Contract(BaseModel):
 class SearchDocsArgs(Contract):
     query: str = Field(min_length=1, max_length=300)
     k: int = Field(default=3, ge=1, le=5)
+    queries: list[Annotated[str, StringConstraints(min_length=1, max_length=300)]] | None = Field(default=None, min_length=2, max_length=2)
 
 
 class Decision(Contract):

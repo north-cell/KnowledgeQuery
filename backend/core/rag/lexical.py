@@ -21,7 +21,7 @@ def build_index(sections):
         content = title + section.body if isinstance(section, Section) else section
         documents[title] = Counter(_bigrams(content))
     document_frequency = Counter(term for frequencies in documents.values() for term in frequencies)
-    average_length = sum(frequencies.total() for frequencies in documents.values()) / len(documents)
+    average_length = sum(frequencies.total() for frequencies in documents.values()) / max(1, len(documents))
     inverse_document_frequency = {
         term: math.log(1 + (len(documents) - count + 0.5) / (count + 0.5))
         for term, count in document_frequency.items()
@@ -30,8 +30,7 @@ def build_index(sections):
     return documents, inverse_document_frequency, average_length
 
 
-def search(question, documents, inverse_document_frequency, average_length, k=TOP_K):
-    """Rank indexed titles and return up to k with positive scores."""
+def rank(question, documents, inverse_document_frequency, average_length, k=TOP_K):
     terms = sorted(set(_bigrams(question)))
     if not terms or not average_length:
         return []
@@ -44,5 +43,11 @@ def search(question, documents, inverse_document_frequency, average_length, k=TO
             for term in terms if frequencies[term]
         )
 
-    ranked = sorted(documents, key=lambda title: -score(documents[title]))
-    return [title for title in ranked[:k] if score(documents[title]) > 0]
+    ranked = sorted(((title, score(counts)) for title, counts in documents.items()),
+                    key=lambda item: -item[1])
+    return [(title, value) for title, value in ranked[:k] if value > 0]
+
+
+def search(question, documents, inverse_document_frequency, average_length, k=TOP_K):
+    """Rank indexed titles and return up to k with positive scores."""
+    return [title for title, _ in rank(question, documents, inverse_document_frequency, average_length, k)]

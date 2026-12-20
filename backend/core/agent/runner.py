@@ -70,9 +70,13 @@ async def run_once(content, model, context, emit):
             raise
         await emit('answer.rejected', {})
         return dict(response, gaps=['资料不足，未能核验回答。'])
-    # Only the fixed gap notice can be displayed without a citation.
+    # A specific gap can be displayed only when it quotes the original question.
     claims = [claim.model_dump() for claim in answer.claims]
     used = {ref for claim in answer.claims for ref in claim.refs}
     await emit('answer.validated', {'hits': len(used)})
-    return dict(response, claims=claims, gaps=['资料不足，未找到相关依据。'] if answer.gaps or not claims else [],
+    gaps = []
+    if answer.gaps or not claims:
+        missing = [gap for gap in answer.gaps if gap in content]
+        gaps = ['资料不足，未找到相关依据：' + '；'.join(missing)] if missing else ['资料不足，未找到相关依据。']
+    return dict(response, claims=claims, gaps=gaps,
                 evidence=[item for item in evidence if item['ref'] in used])

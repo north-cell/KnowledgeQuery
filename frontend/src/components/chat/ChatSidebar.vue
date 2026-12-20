@@ -14,6 +14,9 @@
           {{ labels[type] }}
           <el-icon class="add"><Plus/></el-icon>
         </button>
+        <router-link class="chat-button knowledge-link" to="/knowledgebase">
+          <el-icon><Reading/></el-icon> 知识库管理
+        </router-link>
       </nav>
       <div class="history-title">历史会话</div>
         <div class="submenu">
@@ -261,6 +264,7 @@ button:focus-visible,.submenu-item:focus-within {outline:2px solid #f1d9a5;outli
 .main-menu {display:grid;gap:5px}
 .chat-button,.submenu-item {border-radius:5px;padding:0 14px;min-height:44px;transition:background .2s ease;font-size:15px}
 .chat-button {letter-spacing:1px}
+.knowledge-link {color:inherit;text-decoration:none}
 .el-icon {font-size:18px;flex:none}
 .add {font-size:14px;opacity:.75}
 .chat-button:hover,.submenu-item:hover,.submenu-item.active,.submenu-item:focus-within {background:#ffedc821}

@@ -13,17 +13,50 @@ KnowledgeQuery 是一个融合多模式的博物馆智能问答助手，旨在�
 ```powershell
 cd backend
 .\venv\Scripts\python.exe -m core.databases.migrate_agent
+.\venv\Scripts\python.exe -m services.knowledgebase.ingest
 .\venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 9988
 ```
 
-另开终端，在 `frontend` 设置 `VITE_APP_BASE_URL=http://127.0.0.1:9988/v1/api` 并运行 `npm run dev`。登录后点击「文档问答」，选择本会话的文件并上传，再根据文件内容提问。点击引用按钮可查看文件名、文字位置和原文片段，点击「执行过程」可回看检索与生成状态。Esc 关闭原文，停止会向服务端发送取消请求。每轮独立检索，追问时请写明主题。
+另开终端，在 `frontend` 设置 `VITE_APP_BASE_URL=http://127.0.0.1:9988/v1/api` 并运行 `npm run dev`。登录后进入「知识库管理」，可查看公共资料库、创建个人知识库和上传文档。「知识库问答」和「文档问答」可选择已有知识库，「文档问答」也支持临时会话附件。点击引用按钮可查看文件名、文字位置和原文片段，点击「执行过程」可回看检索与生成状态。Esc 关闭原文，停止会向服务端发送取消请求。每轮独立检索，追问时请写明主题。
 
-- 每个会话最多 5 个文件，支持 TXT、Markdown、PDF 和 DOCX，单文件最大 10 MB，最多 300 页 PDF 或 30 万字符。扫描 PDF 需先 OCR。提取文本存入本会话的数据库记录，按账户隔离。移除文件后，新问题不再检索该文件，历史回答及其引用保留。在线模型只接收检索到的相关片段及问题。
+- 每个会话最多 5 个临时附件，支持 TXT、Markdown、PDF 和 DOCX，单文件最大 10 MB，最多 300 页 PDF 或 30 万字符。扫描 PDF 需先 OCR。提取文本存入本会话的数据库记录，按账户隔离。移除文件后，新问题无法检索该文件，历史引用显示原文已移除，聊天正文保留。向在线模型发送个人资料前须明确同意。
 - 默认单实例、单 worker。重启将遗留的排队或运行中请求标为失败。事件可续读 24 小时，过期后通过运行详情读取最终答案和引用。
 - `AGENT_DEMO=true` 使用本地摘录演示，文档问答不请求外部模型。真实模式默认 `AGENT_DECISION_MODE=native`，若提供商不支持工具调用，可设置为 `json`。后端运行 `python -m core.agent.probe` 可用公开方鼎题检查模型能力，会产生模型调用。
-- 迁移会检查旧表结构，登记版本并增加运行、证据、事件、会话文档表。回退时设置 `AGENT_ENABLED=false` 并重启，保留表和历史。开发来源由 `DEV_ORIGINS` 指定，多个来源用逗号分隔。未验证的密码重置和相关校验入口已停用。
+- 迁移会检查旧表结构，登记版本并增加运行、证据、事件、会话文档及知识库相关表。回退时设置 `AGENT_ENABLED=false` 并重启，保留表和历史。开发来源由 `DEV_ORIGINS` 指定，多个来源用逗号分隔。未验证的密码重置和相关校验入口已停用。
 - 后端离线回归用 `python -m unittest discover -s test`。在本机 MySQL 上另跑 `python -m unittest discover -s integration`，测试会创建并清理随机命名的独立数据库，需要建库和删库权限。
 - 前端运行 `npm test` 和 `npm run build`。装有 playwright-core、Edge 和 Playwright FFmpeg 时，可运行 `node e2e/guide.cjs`，以模拟接口生成 `docs/agent-demo/` 下的截图与录屏。
+
+## M2 知识库与 RAG
+
+公共库首次导入可先运行 `python -m services.knowledgebase.ingest --dry-run` 检查条目。重复导入同一内容会跳过。个人库每库最多 20 个就绪文档，单文件最大 2 MB。上传同名新文件时，只有新版本全部完成入库后才替换旧版本。公共库仅管理员可修改。个人库按账号隔离。
+
+在 `backend/.env` 配置检索方式。开发集对照中启用了馆方术语扩展的 BM25 表现最好，因此默认模式为 `lexical`。Milvus 向量索引可独立构建并用于 `dense` 或 `hybrid` 模式；已有的 Demo 集合继续保留。
+
+```ini
+RETRIEVER_MODE=lexical
+RAG_BUILD_DENSE=true
+RAG_COLLECTION=knowledgequery_m2_minilm_cosine_v1
+# 已启动 Milvus 服务时沿用 MILVUS_HOST、MILVUS_PORT、MILVUS_DATABASE。
+# 也可使用本地 Milvus Lite（单实例），先在 backend 创建 data 目录：
+# RAG_MILVUS_URI=data/rag_m2.db
+# 已下载的单分数 CrossEncoder 模型路径（可选）：
+# RAG_RERANK_MODEL=data/reranker_mmarco
+```
+
+向量模式使用本地缓存的 `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`（384 维，COSINE）。首次建向量索引前请准备模型。若之前仅入库关键词，可重新导入同一文档构建新索引。切换检索模式后重启后端。文档问答中的临时附件使用统一 BM25 检索逻辑，长期使用的资料可上传至个人库以构建向量索引。
+
+在 `backend` 运行回归实验，逐题结果存入 `reports/`：
+
+```powershell
+.\venv\Scripts\python.exe test/rag_recall/compare.py --mode lexical
+.\venv\Scripts\python.exe test/rag_recall/compare.py --mode dense
+.\venv\Scripts\python.exe test/rag_recall/compare.py --mode hybrid --split --expand
+.\venv\Scripts\python.exe test/rag_recall/compare.py --mode lexical --split --expand
+# 已缓存 CrossEncoder 后可添加 --rerank-model 模型目录
+.\venv\Scripts\python.exe test/rag_recall/answer_check.py
+```
+
+最后一条命令使用线上模型评测 12 道资料不足题及 1 道部分有答案的题，只发送公共样本资料。前端构建后可运行 `node e2e/knowledge.cjs` 验证知识库页面及两个问答入口的请求参数。
 
 ## ✨ 核心功能 (Core Features)
 - [x] 🧩 基础聊天模式
@@ -33,9 +66,9 @@ cd backend
     *   后端采用并发处理能力，避免请求阻塞。
 
 - [x] 📂  知识库问答
-    *   基于配置的 Milvus 集合进行问答。上传个人文件使用「文档问答」。
+    *   在项目内创建知识库、管理文档与索引，支持公共资料和个人资料。
     *   通过检索相关文本片段作为 LLM 的上下文，有效减少幻觉，使回答更忠实于原文。
-    *   采用 Milvus 向量数据库和 HNSW 索引进行高效相似度检索。
+    *   支持 BM25 关键词检索、Milvus 向量检索、RRF 混合检索和可选 Rerank。
 
 - [x] 🌐 知识图谱问答
     *   利用构建的博物馆知识图谱（包含 17000+ 展品信息）进行深度查询与智能推理。

@@ -7,6 +7,8 @@ from sqlalchemy.orm import sessionmaker
 from core.databases import engine, ChatSession, ChatMessage
 from core.databases.migrate_agent import migrate
 from core.databases.agent import Run, Event, Evidence, Document
+from core.databases.knowledge import RunKnowledge
+from services.knowledgebase import KnowledgeService, KnowledgeError
 from core.rag.documents import parse_document
 from services.agent import RunService, RunError
 
@@ -25,7 +27,7 @@ class Runs(unittest.IsolatedAsyncioTestCase):
         migrate(cls.engine)
         with cls.db.begin() as db:
             db.add(ChatSession(type=1, user_id=1, title='保留'))
-        for table in (Evidence, Event, Run, Document):
+        for table in (RunKnowledge, Evidence, Event, Run, Document):
             table.__table__.drop(cls.engine)
         with cls.engine.begin() as conn:
             conn.execute(text('DELETE FROM agent_schema_versions'))
@@ -49,6 +51,96 @@ class Runs(unittest.IsolatedAsyncioTestCase):
             self.sid = s.id
         source = parse_document('实验记录.txt', '月桂项目预算为54321元。'.encode())
         self.document = self.service.add_document(1, self.sid, source, 33)
+
+    async def test_knowledgebase_ingest_permissions_versions_and_deletion(self):
+        from unittest.mock import Mock
+        from core.databases.knowledge import Chunk
+        from services.knowledgebase.ingest import PUBLIC_SOURCE, public_source
+
+        dense = Mock()
+        kb = KnowledgeService(self.db, mode='lexical', dense=dense, build_dense=True)
+        self.service.knowledge = kb
+        public, size = public_source(PUBLIC_SOURCE)
+        self.assertEqual(kb.ingest(0, 'public', public, size, admin=True)['chunk_count'], 100)
+        with self.db() as db:
+            self.assertEqual(len(kb.snapshot(db, 2, 'public')), 100)
+        kid = kb.create(1, '个人实验资料')['id']
+        self.assertNotIn(kid, [item['id'] for item in kb.list(2)])
+        with self.assertRaisesRegex(KnowledgeError, 'knowledge_not_found'):
+            kb.documents(2, kid)
+        with self.assertRaisesRegex(KnowledgeError, 'knowledge_read_only'):
+            kb.ingest(1, 'public', parse_document('a.txt', b'example'), 7)
+        first = parse_document('记录.txt', '青松项目预算为78901元。'.encode())
+        result = kb.ingest(1, kid, first, 32)
+        self.assertEqual(result['status'], 'ready')
+        self.assertTrue(result['dense_ready'])
+        duplicate = kb.ingest(1, kid, parse_document('副本.txt', '青松项目预算为78901元。'.encode()), 32)
+        self.assertEqual(duplicate['id'], first.id)
+        with self.db() as db:
+            with self.assertRaisesRegex(KnowledgeError, 'model_consent_required'):
+                kb.snapshot(db, 1, kid)
+            hits, _ = kb.search('青松项目预算', kb.snapshot(db, 1, kid, True))
+            self.assertIn('78901', hits[0].text)
+        dense.upsert.side_effect = RuntimeError('index failed')
+        failed = kb.ingest(1, kid, parse_document('记录.txt', '青松项目预算改为12345元。'.encode()), 32)
+        self.assertEqual(failed['status'], 'failed')
+        dense.upsert.side_effect = None
+        with self.db() as db:
+            hits, _ = kb.search('青松项目预算', kb.snapshot(db, 1, kid, True))
+            self.assertIn('78901', hits[0].text)
+        rid = self.service.create(1, self.sid, '青松项目预算是多少？', 'kb', 'demo',
+                                  kb_id=kid, model_consent=True)['run_id']
+        with self.assertRaisesRegex(KnowledgeError, 'knowledge_in_use'):
+            kb.delete(1, kid, first.id)
+        await self.service.tasks[rid]
+        self.assertIn('78901', self.service.detail(1, rid)['content'])
+        self.assertEqual(self.service.detail(1, rid)['evidence'][0]['source_id'], first.id)
+        kb.delete(1, kid, first.id)
+        self.assertEqual(self.service.detail(1, rid)['evidence'][0]['excerpt'], '原文已移除')
+        with self.db() as db:
+            self.assertEqual(kb.snapshot(db, 1, kid, True), ())
+            self.assertEqual(db.query(Chunk).filter_by(doc_id=first.id).count(), 0)
+        dense.delete.assert_called()
+
+    async def test_knowledgebase_api_and_replacement(self):
+        from core.auth.jwt import TokenData, get_current_user
+        from config.config_info import settings
+        from main import app
+        from httpx import AsyncClient, ASGITransport
+        from services.agent import service
+        from api import knowledgebase as kb_api
+        kb = KnowledgeService(self.db, mode='lexical', build_dense=False)
+        app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=1)
+        self.addCleanup(app.dependency_overrides.clear)
+        with patch.object(kb_api, 'knowledge', kb), patch.object(service, 'db', self.db), \
+                patch.object(service, 'knowledge', kb), patch.object(settings, 'AGENT_DEMO', True):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/v1/api/') as client:
+                created = await client.post('/knowledgebase/', json={'name':'资料'})
+                self.assertEqual(created.status_code, 201)
+                kid = created.json()['id']
+                url = f'/knowledgebase/{kid}/documents'
+                for text in ('玉石样品重量为123克。', '玉石样品重量为456克。'):
+                    uploaded = await client.post(url, files={'file':('样品.txt', text.encode(), 'text/plain')})
+                    self.assertEqual(uploaded.status_code, 201)
+                    self.assertEqual(uploaded.json()['status'], 'ready')
+                doc_id = uploaded.json()['id']
+                self.assertEqual(len((await client.get(url)).json()), 1)
+                self.assertIn('456', (await client.get(f'{url}/{doc_id}/chunks')).json()[0]['text'])
+                app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=2)
+                self.assertEqual((await client.get(url)).status_code, 404)
+                self.assertEqual((await client.get(f'{url}/{doc_id}/chunks')).status_code, 404)
+                self.assertEqual((await client.delete(f'{url}/{doc_id}')).status_code, 404)
+                app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=1)
+                run = await client.post(f'/agent/sessions/{self.sid}/runs', json={
+                    'content':'玉石样品重量是多少？','client_request_id':'kb-api',
+                    'kb_id':kid,'model_consent':True})
+                self.assertEqual(run.status_code, 202, run.text)
+                rid = run.json()['run_id']
+                if rid in service.tasks:
+                    await service.tasks[rid]
+                detail = (await client.get(f'/agent/runs/{rid}')).json()
+                self.assertIn('456', detail['content'])
+                self.assertEqual((await client.delete(f'{url}/{doc_id}')).status_code, 204)
 
     async def test_duplicate_owner_and_cancel(self):
         service = self.service
@@ -92,7 +184,7 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                     (2,'get_kb_streaming_response','milvus.search'),
                     (3,'get_kg_streaming_response','neo4j.query'),
                 ]:
-                    async def fake(messages, model=None, trace=None):
+                    async def fake(messages, model=None, trace=None, **kwargs):
                         self.assertEqual(messages[-1]['content'],'问题')
                         self.assertEqual(model,'deepseek-flash')
                         if tool:
@@ -290,7 +382,7 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(messages[-1]['run_id'], rid)
                 self.assertEqual(messages[-1]['evidence'],detail['evidence'])
                 self.assertEqual((await client.delete(docs_url+'/'+document_id)).status_code,204)
-                self.assertEqual((await client.get(url)).json()['evidence'],detail['evidence'])
+                self.assertEqual((await client.get(url)).json()['evidence'][0]['excerpt'], '原文已移除')
                 # Reattach a document for the cancellation/delete-session test.
                 self.assertEqual((await client.post(docs_url,files={'file':('新资料.txt',b'test document','text/plain')})).status_code,201)
                 async def pending_answer(*args):

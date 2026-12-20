@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     MILVUS_PORT: str = ""
     MILVUS_DATABASE: str = ""
     MILVUS_COLLECTION: str = ""
+    RAG_COLLECTION: str = "knowledgequery_m2_minilm_cosine_v1"
+    RAG_MILVUS_URI: str = ""
+    RAG_BUILD_DENSE: bool = False
+    RETRIEVER_MODE: Literal["lexical", "dense", "hybrid"] = "lexical"
+    RAG_RERANK_MODEL: str = ""
 
     # Neo4j配置
     NEO4J_URI: str = ""

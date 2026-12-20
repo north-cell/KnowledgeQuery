@@ -134,7 +134,7 @@ def update_chat_session(db: Session, session_id: int, user_id: int, title: str):
         )
 
 # 发送聊天消息并获取AI回复
-async def send_message(db: Session, session_id: int, user_id: int, content: str):
+async def send_message(db: Session, session_id: int, user_id: int, content: str, kb_id=None, model_consent=False):
     try:
         # 检查会话是否存在且属于当前用户
         session = db.query(ChatSession).filter(
@@ -148,6 +148,8 @@ async def send_message(db: Session, session_id: int, user_id: int, content: str)
                 detail="聊天会话不存在"
             )
         
+        from services.knowledgebase import knowledge
+        passages = knowledge.snapshot(db, user_id, kb_id or 'public', model_consent) if session.type == 2 else None
         # 保存用户消息
         user_message = ChatMessage(
             session_id=session_id,
@@ -174,7 +176,11 @@ async def send_message(db: Session, session_id: int, user_id: int, content: str)
             messages_for_api.append({"role": "user", "content": content})
             
         # 获取AI回复
-        ai_response = await ai_llm.get_response(messages_for_api)
+        if session.type == 2:
+            ai_response = ''.join([part async for part in ai_llm.get_kb_streaming_response(
+                messages_for_api, passages=passages)])
+        else:
+            ai_response = await ai_llm.get_response(messages_for_api)
         
         # 保存AI回复
         ai_message = ChatMessage(
@@ -208,7 +214,8 @@ async def send_message(db: Session, session_id: int, user_id: int, content: str)
         )
 
 # 发送聊天消息并获取AI流式回复
-async def send_streaming_message(db: Session, session_id: int, user_id: int, content: str, model: str = None):
+async def send_streaming_message(db: Session, session_id: int, user_id: int, content: str, model: str = None,
+                                 kb_id=None, model_consent=False):
     try:
         # 检查会话是否存在且属于当前用户
         session = db.query(ChatSession).filter(
@@ -222,6 +229,8 @@ async def send_streaming_message(db: Session, session_id: int, user_id: int, con
                 detail="聊天会话不存在"
             )
         
+        from services.knowledgebase import knowledge
+        passages = knowledge.snapshot(db, user_id, kb_id or 'public', model_consent) if session.type == 2 else None
         # 保存用户消息
         user_message = ChatMessage(
             session_id=session_id,
@@ -270,7 +279,7 @@ async def send_streaming_message(db: Session, session_id: int, user_id: int, con
                 response_gen = ai_llm.get_streaming_response(messages_for_api, model=model)
             elif session.type == 2:  # 知识库问答
                 # 创建知识库问答的生成器
-                response_gen = ai_llm.get_kb_streaming_response(messages_for_api, model=model)
+                response_gen = ai_llm.get_kb_streaming_response(messages_for_api, model=model, passages=passages)
             elif session.type == 3:  # 知识图谱问答
                 # 创建知识图谱问答的生成器
                 response_gen = ai_llm.get_kg_streaming_response(messages_for_api, model=model)

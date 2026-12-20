@@ -2,6 +2,7 @@
 from sqlalchemy import Column, Integer, inspect, select
 from . import Base, engine, ChatMessage, ChatSession, User
 from .agent import Run, Evidence, Event, Document
+from .knowledge import KnowledgeBase, KnowledgeDocument, Chunk, RunKnowledge
 
 
 class Version(Base):
@@ -38,16 +39,20 @@ def verify(conn, table):
 
 def migrate(bind):
     with bind.begin() as conn:
-        for model in (User, ChatSession, ChatMessage, Version, Run, Evidence, Event, Document):
+        for model in (User, ChatSession, ChatMessage, Version, Run, Evidence, Event, Document,
+                      KnowledgeBase, KnowledgeDocument, Chunk, RunKnowledge):
             table = model.__table__
             table.create(conn, checkfirst=True)
             verify(conn, table)
         versions = set(conn.scalars(select(Version.version)))
-        if versions - {0, 1, 2}:
+        if versions - {0, 1, 2, 3}:
             raise RuntimeError('Unknown schema version')
-        for version in (0, 1, 2):
+        for version in (0, 1, 2, 3):
             if version not in versions:
                 conn.execute(Version.__table__.insert().values(version=version))
+        if not conn.scalar(select(KnowledgeBase.id).where(KnowledgeBase.id == 'public')):
+            conn.execute(KnowledgeBase.__table__.insert().values(
+                id='public', name='国博公共资料库', visibility='public', active_revision=0))
 
 
 if __name__ == '__main__':

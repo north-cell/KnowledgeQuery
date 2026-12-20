@@ -7,6 +7,7 @@ import RunTimeline from './RunTimeline.vue'
 import EvidenceDrawer from './EvidenceDrawer.vue'
 import ExecutionDrawer from './ExecutionDrawer.vue'
 import MessageComposer from './MessageComposer.vue'
+import KnowledgePicker from './KnowledgePicker.vue'
 
 const props = defineProps({sid:[Number,String],collapsed:Boolean})
 const emit = defineEmits(['updated'])
@@ -17,7 +18,12 @@ const managing = ref(false)
 const documentError = ref('')
 const uploadingName = ref('')
 const attachmentDisabled = computed(()=>busy.value || managing.value || !documentsReady.value)
-const composerBusy = computed(()=>attachmentDisabled.value || !documents.value.length)
+const kbId = ref('uploads')
+const consent = ref(false)
+const kbReady = ref(false)
+const composerBusy = computed(()=>busy.value || managing.value || !kbReady.value ||
+  (kbId.value === 'uploads' && (!documentsReady.value || !documents.value.length)) ||
+  (kbId.value !== 'public' && !consent.value))
 const docErrors = {
   unsupported_file_type:'仅支持 TXT、Markdown、PDF、DOCX 文件。',
   file_too_large:'文件超过 10 MB。',
@@ -85,7 +91,12 @@ async function removeDocument(document) {
   }
 }
 function question(content) {
-  if (!composerBusy.value) send(content)
+  if (composerBusy.value) return
+  if ((kbId.value === 'uploads' || kbId.value !== 'public') && !consent.value) {
+    documentError.value = '请先确认原文发送授权。'
+    return
+  }
+  send(content, {kb_id:kbId.value === 'uploads' ? null : kbId.value, model_consent:consent.value})
 }
 function reload() {
   loadDocuments()
@@ -137,7 +148,7 @@ function first(m) {return source(m,m.content.match(/\[E\d+\]/)?.[0])}
       <div class="thread" ref="thread" @scroll="scroll">
         <div class="page" :class="{empty:!messages.length}">
           <GalleryOpening v-if="!messages.length && !busy" :mode="4">
-            <p class="intro-note">{{ documents.length ? '从已上传的文件中查找答案，点击引用即可核对原文。' : '先上传资料，再提出想了解的问题。' }}</p>
+            <p class="intro-note">{{ kbId !== 'uploads' ? '从所选知识库中查找答案，点击引用即可核对原文。' : documents.length ? '从已上传的文件中查找答案，点击引用即可核对原文。' : '上传资料，或选择已有知识库后提问。' }}</p>
             <p class="file-hint">使用在线模型时，相关原文片段会随问题发送给模型服务。</p>
           </GalleryOpening>
           <article v-for="(m,i) in messages" :key="i">
@@ -154,10 +165,12 @@ function first(m) {return source(m,m.content.match(/\[E\d+\]/)?.[0])}
       </div>
       <footer class="page">
         <button v-if="paused" class="latest" @click="latest">回到最新 ↓</button>
+        <KnowledgePicker v-model="kbId" attachments :disabled="busy" @consent="consent=$event" @ready="kbReady=$event"/>
         <MessageComposer :busy="composerBusy" :active="!!active && !active.closed"
+          :show-attachments="kbId==='uploads'"
           :documents="documents" :documents-ready="documentsReady" :attachment-disabled="attachmentDisabled"
           :uploading-name="uploadingName" :document-error="documentError"
-          :placeholder="documents.length?'根据文件内容提问…':'请先上传文件'"
+          :placeholder="kbId !== 'uploads' ? '根据知识库提问…' : documents.length?'根据文件内容提问…':'请先上传文件'"
           @files="uploadFiles" @remove="removeDocument" @reload="loadDocuments"
           @send="question" @stop="stop"/>
       </footer>

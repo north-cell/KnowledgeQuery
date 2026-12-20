@@ -102,7 +102,7 @@ export const chatApi = {
   },
   
   // 发送消息并获取AI流式回复
-  sendStreamMessage: (sessionId, content, model = '', trace = false) => {
+  sendStreamMessage: (sessionId, content, model = '', trace = false, knowledge = {}) => {
     const token = localStorage.getItem('token');
     return {
       url: `${API_BASE_URL}/chat/sessions/${sessionId}/stream${trace ? '?trace=true' : ''}`,
@@ -113,7 +113,7 @@ export const chatApi = {
           'Authorization': token ? `Bearer ${token}` : '',
           'Accept': 'text/event-stream'
         },
-        body: JSON.stringify({ content, model }),
+        body: JSON.stringify({ content, model, ...knowledge }),
         // 确保使用正确的模式处理流
         cache: 'no-store',
         credentials: 'same-origin'
@@ -147,6 +147,21 @@ export const chatApi = {
 
 export default api;
 
+export const knowledgeApi = {
+  list: () => api.get('/knowledgebase/'),
+  create: name => api.post('/knowledgebase/', {name}),
+  documents: id => api.get(`/knowledgebase/${id}/documents`),
+  upload: (id, file) => {
+    const body = new FormData()
+    body.append('file', file)
+    return api.post(`/knowledgebase/${id}/documents`, body, {
+      headers: {'Content-Type': 'multipart/form-data'}, timeout: 300000
+    })
+  },
+  preview: (id, doc) => api.get(`/knowledgebase/${id}/documents/${doc}/chunks`),
+  remove: (id, doc) => api.delete(`/knowledgebase/${id}/documents/${doc}`)
+}
+
 export const agentApi = {
   documents: sid => api.get(`/agent/sessions/${sid}/documents`),
   uploadDocument: (sid, file) => {
@@ -157,7 +172,7 @@ export const agentApi = {
     })
   },
   deleteDocument: (sid, id) => api.delete(`/agent/sessions/${sid}/documents/${id}`),
-  create: (sid, content, client_request_id) => api.post(`/agent/sessions/${sid}/runs`, {content, client_request_id}),
+  create: (sid, content, client_request_id, knowledge = {}) => api.post(`/agent/sessions/${sid}/runs`, {content, client_request_id, ...knowledge}),
   detail: id => api.get(`/agent/runs/${id}`),
   cancel: id => api.post(`/agent/runs/${id}/cancel`),
   events: (id, after, signal) => fetch(`${API_BASE_URL}/agent/runs/${id}/events?after=${after}`, {

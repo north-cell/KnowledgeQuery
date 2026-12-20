@@ -54,6 +54,9 @@ async function exercise(browser, scene) {
     const stream = body => route.fulfill({ contentType: 'text/event-stream', body })
     if (url.origin === origin && (p === '/chat' || p === '/agent/runs/1')) return route.fulfill({ path: path.join(dist, 'index.html') })
     if (url.origin === origin && (p.startsWith('/assets/') || ['/palace.webp','/seal.svg'].includes(p))) return route.fulfill({ path: path.join(dist, p) })
+    if (p === '/knowledgebase/') return json({code:200, data:[
+      {id:'public',name:'国博公共资料库',visibility:'public',active_revision:1,writable:false}
+    ],mode:'lexical'})
     if (p === '/chat/sessions') {
       if (request.method() === 'POST') {
         assert.deepEqual(request.postDataJSON(), {title:'文档问答',type:4})
@@ -103,6 +106,7 @@ async function exercise(browser, scene) {
     }
     if (p === '/agent/sessions/4/runs') {
       assert(documents.length)
+      assert.equal(request.postDataJSON().model_consent, true)
       const { content } = request.postDataJSON()
       const run_id = String(++rid)
       runs[run_id] = { run_id, question:content, session_id:4, session_type:4, model:'demo', status: 'running', evidence: [], content: '', claims: [], gaps: [] }
@@ -185,7 +189,7 @@ async function exercise(browser, scene) {
         await pause(500)
         assert.equal(await page.getByRole('button',{name:'上传文件',exact:true}).count(),0)
         await page.locator('.el-select:visible').click()
-        const options = page.getByRole('option')
+        const options = page.locator('.el-select-dropdown:visible').getByRole('option')
         await options.first().waitFor()
         assert.deepEqual(await options.allTextContents(),['DeepSeek Flash'])
         await options.first().click()
@@ -234,6 +238,7 @@ async function exercise(browser, scene) {
       await page.getByText(evidence[0].title,{exact:true}).waitFor()
       await page.getByText('正在解析…',{exact:true}).waitFor({state:'hidden'})
       assert.equal(await page.getByRole('textbox',{name:'文档问题'}).inputValue(),draft)
+      await page.getByRole('checkbox',{name:/同意将问题/}).check()
       if (scene === 'ding') {
         await pause(600)
         await page.screenshot({path:path.join(out,'attachment-composer.png')})

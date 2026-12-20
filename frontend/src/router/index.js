@@ -24,6 +24,12 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/knowledgebase',
+    name: 'KnowledgeBase',
+    component: () => import('../views/KnowledgeBase.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/agent/runs/:rid',
     name: 'Execution',
     component: () => import('../views/Execution.vue'),

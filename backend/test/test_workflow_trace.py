@@ -34,28 +34,22 @@ class WorkflowTraceTests(unittest.IsolatedAsyncioTestCase):
             async for _ in self.llm.get_streaming_response(self.messages,trace=self.trace):
                 pass
 
-    async def test_milvus_trace_and_fallback(self):
-        milvus = ModuleType('pymilvus')
-        milvus.connections = SimpleNamespace(connect=Mock())
-        embeddings = ModuleType('langchain_huggingface')
-        embeddings.HuggingFaceEmbeddings = Mock()
-        store = ModuleType('langchain_milvus')
-        search = Mock(return_value=[(SimpleNamespace(page_content='测试资料'),0.1)])
-        store.Milvus = Mock(return_value=SimpleNamespace(similarity_search_with_score=search))
-        modules = {'pymilvus':milvus,'langchain_huggingface':embeddings,'langchain_milvus':store}
-        with patch.dict('sys.modules',modules):
-            result = [chunk async for chunk in self.llm.get_kb_streaming_response(self.messages,trace=self.trace)]
-            self.assertEqual(result,['测试回答'])
-            self.assertEqual([p['name'] for k,p in self.events if k=='tool.started'],
-                             ['kb.prepare','milvus.connect','embedding.load','milvus.search'])
-            self.assertIn(('tool.finished',{'name':'milvus.search','status':'ok','hits':1}),self.events)
-            self.assertIn(('context.retrieved',{'count':1}),self.events)
-            self.events.clear()
-            search.return_value = []
-            result = [chunk async for chunk in self.llm.get_kb_streaming_response(self.messages,trace=self.trace)]
-            self.assertEqual(result,['测试回答'])
-            self.assertIn(('answer.fallback',{}),self.events)
-            self.assertIn(('tool.finished',{'name':'milvus.search','status':'empty','hits':0}),self.events)
+    async def test_shared_retrieval_trace_and_no_evidence(self):
+        from core.rag.base import Passage
+        passage = Passage('chunk', 'doc', 'revision', '标题', '测试资料', '全文')
+        search = Mock(return_value=([passage], []))
+        options = dict(trace=self.trace, passages=(passage,), retriever=search)
+        result = [chunk async for chunk in self.llm.get_kb_streaming_response(self.messages, **options)]
+        self.assertEqual(result, ['测试回答'])
+        self.assertIn(('tool.finished', {'name':'search_docs','status':'ok','hits':1}), self.events)
+        self.assertIn(('context.retrieved', {'count':1}), self.events)
+        self.events.clear()
+        self.llm.async_client.chat.completions.create.reset_mock()
+        search.return_value = ([], [])
+        result = [chunk async for chunk in self.llm.get_kb_streaming_response(self.messages, **options)]
+        self.assertEqual(result, ['资料不足，未找到相关依据。'])
+        self.assertIn(('tool.finished', {'name':'search_docs','status':'empty','hits':0}), self.events)
+        self.llm.async_client.chat.completions.create.assert_not_called()
 
     async def test_graph_trace(self):
         cypher = SimpleNamespace(generate_cypher=AsyncMock(return_value='MATCH (n) RETURN n LIMIT 1'))

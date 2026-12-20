@@ -3,11 +3,8 @@ r"""Run from backend: .\venv\Scripts\python.exe test/rag_recall/evaluate.py"""
 import asyncio
 import json
 import sys
-from functools import cache
 from pathlib import Path
 from statistics import mean
-from types import SimpleNamespace
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -44,13 +41,6 @@ def load_cases(collection):
     return labeled_cases, total_chunks
 
 
-async def empty_completion(**kwargs):
-    async def stream():
-        yield SimpleNamespace(choices=[])
-
-    return stream()
-
-
 async def evaluate():
     import torch
     from langchain_huggingface import HuggingFaceEmbeddings
@@ -58,7 +48,6 @@ async def evaluate():
     from pymilvus import Collection, connections
 
     from config.config_info import settings
-    from core.llm import AiHubMixLLM
 
     torch.set_num_threads(2)
     connections.connect(
@@ -68,40 +57,15 @@ async def evaluate():
         timeout=5,
     )
     cases, total_chunks = load_cases(Collection(COLLECTION))
-    llm = AiHubMixLLM()
-    search = Milvus.similarity_search_with_score
-    recalled_ids = None
+    embedding = HuggingFaceEmbeddings(model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+    store = Milvus(embedding_function=embedding, collection_name=COLLECTION,
+                   connection_args={"host": settings.MILVUS_HOST, "port": settings.MILVUS_PORT,
+                                    "db_name": settings.MILVUS_DATABASE})
     scores = []
-
-    def capture_search(vectorstore, query, k):
-        nonlocal recalled_ids
-        results = search(vectorstore, query, k=k, timeout=15)
+    for question, expected in cases:
+        results = store.similarity_search_with_score(question, k=TOP_K, timeout=15)
         recalled_ids = {document.metadata["pk"] for document, _ in results}
-        return results
-
-    try:
-        # Reuse the real model across questions and intercept only the generation request.
-        with (
-            patch("langchain_huggingface.HuggingFaceEmbeddings", cache(HuggingFaceEmbeddings)),
-            patch.object(Milvus, "similarity_search_with_score", capture_search),
-            patch.object(llm.async_client.chat.completions, "create", empty_completion),
-        ):
-            for question, expected in cases:
-                recalled_ids = None
-                answer = []
-                async for part in llm.get_kb_streaming_response(
-                    [{"role": "user", "content": question}],
-                    collection_name=COLLECTION,
-                    top_k=TOP_K,
-                ):
-                    answer.append(part)
-                if recalled_ids is None or answer:
-                    raise RuntimeError(f"检索失败：{question} {' '.join(answer)}")
-                scores.append(len(recalled_ids & expected) / len(expected))
-    finally:
-        await llm.async_client.close()
-        llm.client.close()
-        llm._executor.shutdown()
+        scores.append(len(recalled_ids & expected) / len(expected))
 
     print(f"Recall@{TOP_K} {mean(scores):.2%}（{len(scores)} 题，{total_chunks} 个文本块，{COLLECTION}）")
 

@@ -3,6 +3,8 @@
     @updated="emit('messages-updated')" />
   <div v-else class="main-content" :class="{ 'content-expanded': sidebarCollapsed }">
     <header class="mode-title" :class="{collapsed:sidebarCollapsed}">{{ ['','博物馆问答','知识库问答','知识图谱问答'][sessionType] }}</header>
+    <KnowledgePicker v-if="sessionType===2" :key="currentSessionId" v-model="kbId" :disabled="loading"
+      @consent="kbConsent=$event" @ready="kbReady=$event"/>
     <div class="chat-content custom-scrollbar" ref="chatContentRef">
       <div v-if="chatMessages.length === 0" class="welcome">
         <GalleryOpening :mode="sessionType" @ask="useExample">
@@ -123,6 +125,7 @@
 import PalaceMark from '../PalaceMark.vue'
 import GalleryOpening from './GalleryOpening.vue'
 import GuideChat from './GuideChat.vue'
+import KnowledgePicker from './KnowledgePicker.vue'
 import RunTimeline from './RunTimeline.vue'
 import ExecutionDrawer from './ExecutionDrawer.vue'
 import { legacy, frames, accept } from '../../services/stream'
@@ -165,6 +168,9 @@ const props = defineProps({
 const emit = defineEmits(['session-created', 'messages-updated'])
 
 const loading = ref(false)
+const kbId = ref('public')
+const kbConsent = ref(false)
+const kbReady = ref(false)
 const userInput = ref('')
 const chatContentRef = ref(null)
 const inputRef = ref(null)
@@ -184,6 +190,8 @@ function closeExecution() {
   nextTick(()=>executionTrigger?.focus())
 }
 watch(()=>props.currentSessionId,()=>{
+  kbId.value = 'public'
+  kbConsent.value = false
   selectedRun.value = null
   abortController.value?.abort()
   abortController.value = null
@@ -321,6 +329,10 @@ const stopGenerating = async () => {
 const sendMessage = async () => {
   const content = userInput.value.trim()
   if (!content || loading.value) return
+  if (props.sessionType === 2 && (!kbReady.value || (kbId.value !== 'public' && !kbConsent.value))) {
+    ElMessage.warning('请选择知识库并确认个人资料发送授权')
+    return
+  }
   loading.value = true
   if (!props.currentSessionId) {
     try {
@@ -346,10 +358,19 @@ const sendMessage = async () => {
   scrollToBottom()
 
   try {
-    const {url,options} = chatApi.sendStreamMessage(sid,content,currentModel.value,true)
+    const knowledge = props.sessionType === 2 ? {kb_id:kbId.value, model_consent:kbConsent.value} : {}
+    const {url,options} = chatApi.sendStreamMessage(sid,content,currentModel.value,true,knowledge)
     options.signal = controller.signal
     const response = await fetch(url,options)
-    if (!response.ok) throw new Error('HTTP ' + response.status)
+    if (!response.ok) {
+      const failure = await response.json().catch(()=>({}))
+      const reason = {
+        index_not_ready:'所选知识库的向量索引尚未构建，请更新文档',
+        model_consent_required:'请先确认资料发送授权',
+        knowledge_not_found:'所选知识库不存在，请重新选择'
+      }[failure.error?.code]
+      throw new Error(reason || 'HTTP ' + response.status)
+    }
     if (controller.signal.aborted || sid !== props.currentSessionId) return
     const rid = response.headers.get('X-Run-ID')
     if (rid) {

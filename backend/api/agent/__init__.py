@@ -17,6 +17,8 @@ class CreateRun(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
     client_request_id: str = Field(min_length=1, max_length=128)
     model: str | None = Field(default=None, max_length=200)
+    kb_id: str | None = Field(default=None, max_length=32)
+    model_consent: bool = False
 
 
 async def run_error(request, exc):
@@ -52,7 +54,10 @@ async def create(sid: int, body: CreateRun, user=Depends(get_current_user)):
     model = 'demo' if settings.AGENT_DEMO else settings.AIHUBMIX_MODEL
     if body.model is not None and body.model != model:
         raise RunError(422, 'unsupported_model')
-    return service.create(user.user_id, sid, body.content, body.client_request_id, model)
+    if not body.kb_id and model != 'demo' and not body.model_consent:
+        raise RunError(403, 'model_consent_required')
+    return service.create(user.user_id, sid, body.content, body.client_request_id, model,
+                          kb_id=body.kb_id, model_consent=body.model_consent)
 
 
 @router.get('/runs/{rid}')
