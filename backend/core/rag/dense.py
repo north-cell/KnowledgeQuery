@@ -1,4 +1,4 @@
-"""Milvus adapter for the new, independently versioned collection."""
+"""Build and search a Milvus collection for a configured embedding model."""
 from threading import RLock
 from .base import Hit
 
@@ -13,31 +13,44 @@ class DenseIndex:
         self.client = None
         self.model = None
         self.collection = settings.RAG_COLLECTION
+        self.model_name = getattr(settings, 'RAG_EMBEDDING_MODEL', EMBEDDING_MODEL)
+        self.dimension = getattr(settings, 'RAG_EMBEDDING_DIMENSION', DIMENSION)
+        self.query_prefix = getattr(settings, 'RAG_QUERY_PREFIX', '')
+        self.index_type = getattr(settings, 'RAG_INDEX_TYPE', '')
         if self.collection == getattr(settings, 'MILVUS_COLLECTION', None):
             raise ValueError('RAG collection must be independent of the legacy collection')
 
     def _ready(self):
         if self.model is None:
             from sentence_transformers import SentenceTransformer
-            self.model = SentenceTransformer(EMBEDDING_MODEL, local_files_only=True)
-            if self.model.get_sentence_embedding_dimension() != DIMENSION:
+            self.model = SentenceTransformer(self.model_name, local_files_only=True)
+            if self.model.get_sentence_embedding_dimension() != self.dimension:
                 self.model = None
                 raise ValueError('Unexpected embedding dimension')
         self._connect()
 
     def _connect(self):
         if self.client is None:
-            from pymilvus import MilvusClient
+            from pymilvus import DataType, MilvusClient
             uri = self.settings.RAG_MILVUS_URI or f'http://{self.settings.MILVUS_HOST}:{self.settings.MILVUS_PORT}'
             options = {'db_name': self.settings.MILVUS_DATABASE or 'default'} if uri.startswith('http') else {}
             client = MilvusClient(uri=uri, timeout=10, **options)
             if not client.has_collection(self.collection):
-                client.create_collection(self.collection, dimension=DIMENSION,
-                                         id_type='string', max_length=64, metric_type='COSINE')
+                if self.index_type:
+                    schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
+                    schema.add_field('id', DataType.VARCHAR, is_primary=True, max_length=64)
+                    schema.add_field('vector', DataType.FLOAT_VECTOR, dim=self.dimension)
+                    indexes = client.prepare_index_params()
+                    indexes.add_index(field_name='vector', index_type=self.index_type, metric_type='COSINE')
+                    client.create_collection(self.collection, schema=schema, index_params=indexes)
+                else:
+                    client.create_collection(self.collection, dimension=self.dimension,
+                                             id_type='string', max_length=64, metric_type='COSINE')
             fields = client.describe_collection(self.collection)['fields']
             vector = next(field for field in fields if field['name'] == 'vector')
             index = client.describe_index(self.collection, client.list_indexes(self.collection)[0])
-            if int(vector['params']['dim']) != DIMENSION or index['metric_type'] != 'COSINE':
+            if (int(vector['params']['dim']) != self.dimension or index['metric_type'] != 'COSINE'
+                    or (self.index_type and index['index_type'] != self.index_type)):
                 client.close()
                 raise ValueError('Incompatible Milvus collection')
             client.load_collection(self.collection)
@@ -53,17 +66,28 @@ class DenseIndex:
                 vectors = self.model.encode([p.title + '\n' + p.text for p in batch], normalize_embeddings=True)
                 self.client.upsert(self.collection, data=[dict(id=p.id, vector=v.tolist()) for p, v in zip(batch, vectors)])
             self.client.flush(self.collection)
-            for start in range(0, len(passages), 100):
-                ids = [p.id for p in passages[start:start + 100]]
-                if len(self.client.get(self.collection, ids=ids, output_fields=['id'])) != len(ids):
-                    raise ValueError('Incomplete vector index')
+            if not self.has_ids([p.id for p in passages]):
+                raise ValueError('Incomplete vector index')
+
+    def has_ids(self, ids):
+        """Check readiness against the configured collection, including after a model switch."""
+        if not ids:
+            return True
+        with self.lock:
+            self._connect()
+            for start in range(0, len(ids), 500):
+                batch = ids[start:start + 500]
+                rows = self.client.get(self.collection, ids=batch, output_fields=['id'])
+                if {row['id'] for row in rows} != set(batch):
+                    return False
+        return True
 
     def search(self, query, ids, k):
         if not ids:
             return []
         with self.lock:
             self._ready()
-            vector = self.model.encode([query], normalize_embeddings=True)[0].tolist()
+            vector = self.model.encode([self.query_prefix + query], normalize_embeddings=True)[0].tolist()
             # Search only authorized active chunk IDs, before ranking.
             import json
             rows = []

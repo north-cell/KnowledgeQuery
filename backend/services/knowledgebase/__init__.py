@@ -116,13 +116,15 @@ class KnowledgeService:
         rows = db.query(KnowledgeDocument, Chunk).join(Chunk, Chunk.doc_id == KnowledgeDocument.id).filter(
             KnowledgeDocument.kb_id == kid, KnowledgeDocument.status == 'ready'
         ).order_by(KnowledgeDocument.created_at, Chunk.ordinal).all()
-        if self.mode != 'lexical' and any(not doc.dense_ready for doc, _ in rows):
-            raise KnowledgeError(409, 'index_not_ready')
+        if self.mode != 'lexical':
+            if any(not doc.dense_ready for doc, _ in rows) or not self.dense.has_ids([chunk.id for _, chunk in rows]):
+                raise KnowledgeError(409, 'index_not_ready')
         return tuple(self._passage(doc, chunk) for doc, chunk in rows)
 
     def search(self, query, passages, k=3, queries=None):
         return retrieve(query, passages, k, self.mode, self.dense, self.rerank, queries,
-                        expand=bool(passages) and all(p.source_type == 'public_knowledge' for p in passages))
+                        expand=bool(passages) and all(p.source_type == 'public_knowledge' for p in passages),
+                        candidate_k=settings.RAG_CANDIDATE_K, rerank_k=settings.RAG_RERANK_K)
 
     def _idle(self, db, kid):
         if db.query(Run.id).join(RunKnowledge, RunKnowledge.run_id == Run.id).filter(
@@ -175,21 +177,29 @@ class KnowledgeService:
                 doc.error = 'index_interrupted'
         self.cleanup_pending()
 
-    def ingest(self, uid, kid, source, size, admin=False):
+    def ingest(self, uid, kid, source, size, admin=False, replace_filenames=()):
         if not source.chunks:
             raise KnowledgeError(422, 'no_extractable_text')
         did = source.id
         indexed = self.mode != 'lexical' or self.build_dense
+        if replace_filenames and (not admin or kid != PUBLIC_ID):
+            raise KnowledgeError(403, 'knowledge_read_only')
         with self.db.begin() as db:
             self.access(db, uid, kid, write=True, admin=admin, lock=True)
             documents = db.query(KnowledgeDocument).filter_by(kb_id=kid)
             existing = documents.filter_by(checksum=source.revision, status='ready').first()
-            if existing and (not indexed or existing.dense_ready):
-                return self._public_document(db, existing)
+            filename = existing.filename if existing else source.filename
+            replacement_names = (filename, *replace_filenames)
+            other_ready = replace_filenames and documents.filter(
+                KnowledgeDocument.filename.in_(replace_filenames), KnowledgeDocument.status == 'ready').first()
+            if existing and not other_ready:
+                ids = [chunk.id for chunk in db.query(Chunk).filter_by(doc_id=existing.id)]
+                if not indexed or (existing.dense_ready and self.dense.has_ids(ids)):
+                    return self._public_document(db, existing)
             if documents.filter_by(status='indexing').first():
                 raise KnowledgeError(409, 'indexing_active')
-            filename = existing.filename if existing else source.filename
-            old = documents.filter_by(filename=filename, status='ready').first()
+            old = documents.filter(KnowledgeDocument.filename.in_(replacement_names),
+                                   KnowledgeDocument.status == 'ready').first()
             if not old and documents.filter_by(status='ready').count() >= MAX_DOCUMENTS:
                 raise KnowledgeError(409, 'document_limit')
             doc = KnowledgeDocument(id=did, kb_id=kid, filename=filename, checksum=source.revision,
@@ -216,7 +226,7 @@ class KnowledgeService:
                 kb = self.access(db, uid, kid, write=True, admin=admin, lock=True)
                 doc = db.get(KnowledgeDocument, did)
                 old_docs = db.query(KnowledgeDocument).filter(
-                    KnowledgeDocument.kb_id == kid, KnowledgeDocument.filename == filename,
+                    KnowledgeDocument.kb_id == kid, KnowledgeDocument.filename.in_(replacement_names),
                     KnowledgeDocument.id != did, KnowledgeDocument.status == 'ready').all()
                 if old_docs:
                     self._idle(db, kid)
@@ -245,6 +255,27 @@ class KnowledgeService:
         for old_id in retired:
             self.cleanup(old_id)
         return result
+
+    def rebuild_dense(self):
+        """Populate the configured collection for every ready knowledge document."""
+        with self.db() as db:
+            knowledge_ids = [(kb.id, kb.owner_id or 0) for kb in db.query(KnowledgeBase)]
+        rebuilt = 0
+        for kid, owner in knowledge_ids:
+            with self.db.begin() as db:
+                self.access(db, owner, kid, write=True, admin=True, lock=True)
+                self._idle(db, kid)
+                documents = db.query(KnowledgeDocument).filter_by(kb_id=kid)
+                if documents.filter_by(status='indexing').first():
+                    raise KnowledgeError(409, 'indexing_active')
+                for doc in documents.filter_by(status='ready'):
+                    chunks = db.query(Chunk).filter_by(doc_id=doc.id).order_by(Chunk.ordinal).all()
+                    passages = [self._passage(doc, chunk) for chunk in chunks]
+                    if not doc.dense_ready or not self.dense.has_ids([p.id for p in passages]):
+                        self.dense.upsert(passages)
+                        doc.dense_ready = True
+                        rebuilt += len(passages)
+        return rebuilt
 
     def delete(self, uid, kid, did):
         with self.db.begin() as db:

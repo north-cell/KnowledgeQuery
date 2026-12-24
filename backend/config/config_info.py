@@ -28,10 +28,16 @@ class Settings(BaseSettings):
     MILVUS_DATABASE: str = ""
     MILVUS_COLLECTION: str = ""
     RAG_COLLECTION: str = "knowledgequery_m2_minilm_cosine_v1"
+    RAG_EMBEDDING_MODEL: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    RAG_EMBEDDING_DIMENSION: int = 384
+    RAG_QUERY_PREFIX: str = ""
+    RAG_INDEX_TYPE: Literal["", "FLAT"] = ""
     RAG_MILVUS_URI: str = ""
     RAG_BUILD_DENSE: bool = False
     RETRIEVER_MODE: Literal["lexical", "dense", "hybrid"] = "lexical"
     RAG_RERANK_MODEL: str = ""
+    RAG_CANDIDATE_K: int = 10
+    RAG_RERANK_K: int = 10
 
     # Neo4j配置
     NEO4J_URI: str = ""

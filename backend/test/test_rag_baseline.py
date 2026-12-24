@@ -39,6 +39,16 @@ class BM25BaselineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate section title.*【乙】馆藏"):
             parse_sections(duplicate)
 
+    def test_title_keeps_multiple_paragraphs_together(self):
+        text = ('【馆藏详情】陶器\n第一段提到来源：考古发掘。\n\n第二段描述纹饰。\n'
+                '来源：https://example.org/a\n\n【馆藏目录】玉器\n玉璧\n来源：https://example.org/b')
+        sections = parse_sections(text)
+        self.assertEqual(list(sections), ['【馆藏详情】陶器', '【馆藏目录】玉器'])
+        first = sections['【馆藏详情】陶器']
+        self.assertEqual(first.body, '第一段提到来源：考古发掘。\n\n第二段描述纹饰。')
+        self.assertEqual(first.urls, ('https://example.org/a',))
+        self.assertEqual(first.locator, 'L1-L4')
+
     def test_missing_evidence_is_rejected(self):
         for invalid_case in (
             {"question": "铜鼎"},
