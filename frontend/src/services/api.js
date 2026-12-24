@@ -164,16 +164,6 @@ export const knowledgeApi = {
 }
 
 export const agentApi = {
-  documents: sid => api.get(`/agent/sessions/${sid}/documents`),
-  uploadDocument: (sid, file) => {
-    const body = new FormData()
-    body.append('file', file)
-    return api.post(`/agent/sessions/${sid}/documents`, body, {
-      headers: {'Content-Type': 'multipart/form-data'}
-    })
-  },
-  deleteDocument: (sid, id) => api.delete(`/agent/sessions/${sid}/documents/${id}`),
-  create: (sid, content, client_request_id, knowledge = {}) => api.post(`/agent/sessions/${sid}/runs`, {content, client_request_id, ...knowledge}),
   detail: id => api.get(`/agent/runs/${id}`),
   cancel: id => api.post(`/agent/runs/${id}/cancel`),
   events: (id, after, signal) => fetch(`${API_BASE_URL}/agent/runs/${id}/events?after=${after}`, {

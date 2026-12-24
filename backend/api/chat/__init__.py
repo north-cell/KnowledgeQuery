@@ -28,7 +28,7 @@ router = APIRouter()
 # 定义请求/响应模型
 class ChatSessionCreate(BaseModel):
     title: str = "新对话"
-    type: int = Field(default=1, ge=1, le=4, strict=True)
+    type: int = Field(default=1, ge=1, le=3, strict=True)
 
 class ChatSessionUpdate(BaseModel):
     title: str
@@ -59,8 +59,6 @@ async def create_session(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if request.type == 4 and not settings.AGENT_ENABLED:
-        raise RunError(409, 'agent_disabled')
     try:
         session = create_chat_session(db, current_user.user_id, request.title, request.type)
         return {
@@ -229,9 +227,9 @@ async def update_session(
             "data": None
         }
 
-def reject_guide(db, sid, uid):
+def reject_archived_session(db, sid, uid):
     if db.query(ChatSession.id).filter_by(id=sid, user_id=uid, type=4).first():
-        raise RunError(409, "use_agent_api")
+        raise RunError(409, "session_archived")
 
 
 def authorize_knowledge(db, sid, uid, request):
@@ -257,7 +255,7 @@ async def create_message(
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    reject_guide(db, session_id, current_user.user_id)
+    reject_archived_session(db, session_id, current_user.user_id)
     authorize_knowledge(db, session_id, current_user.user_id, request)
     try:
         result = await send_message(db, session_id, current_user.user_id, request.content,
@@ -305,7 +303,7 @@ async def create_stream_message(
     db: Session = Depends(get_db),
     trace: bool = False
 ):
-    reject_guide(db, session_id, current_user.user_id)
+    reject_archived_session(db, session_id, current_user.user_id)
     if trace and settings.AGENT_ENABLED:
         db.rollback()
         if not request.content.strip():

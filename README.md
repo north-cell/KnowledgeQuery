@@ -1,6 +1,6 @@
 # KnowledgeQuery · 宫阙问知
 
-面向博物馆文化遗产的多模式知识问答系统，采用 Vue 3 + FastAPI 前后端分离架构。支持普通问答、知识库问答、知识图谱问答和带原文引用的文档问答 Agent。
+面向博物馆文化遗产的多模式知识问答系统，采用 Vue 3 + FastAPI 前后端分离架构。支持普通问答、知识库问答和知识图谱问答。
 
 ## 1. 项目功能
 
@@ -9,7 +9,6 @@
 | 普通问答 | 通过 OpenAI 兼容的大模型服务进行对话 |
 | 知识库问答 | 选择公共或个人知识库，检索资料后生成回答 |
 | 知识图谱问答 | 将问题转换为 Cypher，使用 Neo4j 中的文物和博物馆数据辅助回答 |
-| 文档问答（Agent） | 支持知识库与会话附件，展示执行过程、引用原文、取消和历史回放 |
 | 知识库管理 | 创建个人库、上传与解析文件、预览片段、同名更新和删除 |
 
 ```mermaid
@@ -22,7 +21,7 @@ flowchart LR
     API --> LLM["OpenAI 兼容模型服务"]
 ```
 
-目前的 RAG 支持 BM25、向量检索、RRF 混合检索、可选 CrossEncoder 重排，以及复合问题拆分。项目随附的公开资料包括国博初始语料的 923 个文档片段，以及 `british-museum.csv` 中的 1421 条馆藏记录。MySQL 用户和聊天记录、完整 Neo4j 数据库、已有向量索引与本地模型文件均由各部署环境独立建立。
+目前的 RAG 支持 BM25、向量检索、RRF 混合检索、可选 CrossEncoder 重排，以及复合问题拆分。项目随附的公开资料包括国博初始语料的 923 个文档片段，以及大英博物馆、普林斯顿大学艺术博物馆和哈佛艺术博物馆去重后的 7767 条馆藏记录。MySQL 用户和聊天记录、完整 Neo4j 数据库、已有向量索引与本地模型文件均由各部署环境独立建立。
 
 ## 2. 在新电脑上部署
 
@@ -92,7 +91,7 @@ python -c "import secrets; print(secrets.token_hex(32))"
 
 使用 AIHubMix 时可参考其 [OpenAI SDK 接入说明](https://aihubmix.com/apps/openai-python)。其他兼容服务也可以使用，需填写该服务支持的模型标识。如果模型服务不支持 `deepseek-flash`，同时调整 `frontend/src/components/chat/ChatMain.vue` 中的 `availableModels`。
 
-如果暂时没有 API Key，可以先设置 `AGENT_DEMO=true`、`RAG_BUILD_DENSE=false`，使用本地关键词检索体验「文档问答」。普通问答、知识库问答和图谱问答的在线生成仍需要可用的模型服务。
+普通问答、知识库问答和图谱问答的在线生成均需要可用的模型服务。
 
 `frontend/.env` 默认内容为：
 
@@ -175,7 +174,7 @@ python3.12 -m venv venv
 
 ### 2.6 初始化 Neo4j 样例知识图谱
 
-仅使用普通问答、文档问答和知识库问答时，可以跳过此步骤。新部署的 Neo4j 默认没有文物数据，若需体验知识图谱问答，可将项目附带的公开 CSV 导入空图数据库。
+仅使用普通问答和知识库问答时，可以跳过此步骤。新部署的 Neo4j 默认没有文物数据，若需体验知识图谱问答，可将项目附带的公开 CSV 导入空图数据库。
 
 打开 [Neo4j Browser](http://127.0.0.1:7474)，使用 `neo4j` 及自己配置的 `NEO4J_PASSWORD` 登录。Compose 已将 `british-museum.csv` 挂载到导入目录。复制以下 Cypher 并执行：
 
@@ -209,7 +208,23 @@ MATCH (r:CulturalRelic {source: 'british-museum.csv'})
 RETURN count(r) AS imported_count
 ```
 
-该步骤构建的是仓库中提供的样例图谱。需要完整的其他馆藏图谱时，请取得合规的数据集或原数据库备份，使用 Neo4j 对应的恢复方式导入。
+### 导入普林斯顿和哈佛馆藏
+
+完成大英博物馆样例导入后，在项目根目录执行以下命令，将 `backend/resources/knowledgegraph/` 中的中文馆藏 CSV 导入当前配置的 Neo4j 数据库。
+
+```powershell
+.\backend\venv\Scripts\python.exe backend/import_museum_graph.py
+```
+
+数据来自 [KnowledgeGraph 仓库的翻译后馆藏资料](https://github.com/BUCT-CS2201/KnowledgeGraph/tree/cd074e5fb7433f1dc7924ba9b87be0ec2b7ae3a3/各博物馆翻译后结果)。脚本将导入普林斯顿大学艺术博物馆的 2173 条记录及哈佛艺术博物馆去重后的 4173 条记录。脚本根据完整 CSV 记录生成稳定的 `source_key`，支持重复执行，保留已有大英博物馆数据。
+
+三馆数据完整导入后，可使用以下查询验证各馆藏量，总计应为 7767 件文物。
+
+```cypher
+MATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)
+RETURN m.museum_name AS museum, count(DISTINCT r) AS relics
+ORDER BY relics DESC
+```
 
 ### 2.7 启动后端
 
@@ -236,11 +251,13 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ## 3. 使用示例
 
 1. 登录后进入左侧「知识库管理」，查看已导入的「国博公共资料库」，也可创建个人知识库并上传资料。
-2. 在「知识库问答」或「文档问答」中选择国博公共资料库，提问“司母戊鼎有多重？”。使用在线模型时可得到基于资料的回答。
-3. 「文档问答」可点击引用查看原文，点击执行过程查看工具调用状态，也可上传临时会话附件。
+2. 在「知识库问答」中选择国博公共资料库，提问“司母戊鼎有多重？”。使用在线模型时可得到基于资料的回答。
+3. 点击执行过程查看工具调用状态与检索资料。
 4. 提问“司母戊鼎有多重，明天还能预约几张票？”可体验复合检索及缺少资料时的回答。
 5. 导入 Neo4j 样例图谱后，在「知识图谱问答」提问“大英博物馆收藏了哪些明代瓷器？”。
-6. 个人知识库支持 TXT、Markdown、PDF、DOCX，单文件最大 2 MB。会话临时附件最大 10 MB、每个会话最多 5 个。扫描版 PDF 需要先进行 OCR。使用在线模型时，发送个人资料片段前需明确同意。
+6. 个人知识库支持 TXT、Markdown、PDF、DOCX，单文件最大 2 MB。扫描版 PDF 需要先进行 OCR。使用在线模型时，发送个人资料片段前需明确同意。
+
+原有文档问答会话可通过历史会话查阅回答和引用。新的文档资料统一通过知识库管理上传。
 
 默认管理员维护公共知识库。普通用户注册后可自行创建个人库。公共库的初始导入使用上文的本地命令。
 
@@ -330,6 +347,8 @@ KnowledgeQuery/
 │   ├── core/                       # 数据库、认证、模型、Agent 和检索实现
 │   ├── services/                   # 业务逻辑和知识库入库服务
 │   ├── resources/knowledgebase/    # 公共知识库初始语料
+│   ├── resources/knowledgegraph/   # 普林斯顿与哈佛馆藏 CSV
+│   ├── import_museum_graph.py       # 馆藏知识图谱导入脚本
 │   ├── test/                       # 单测及 RAG、知识图谱实验
 │   │   └── rag_recall/             # RAG 评测脚本、旧评测语料及题集
 │   ├── integration/                # 数据库集成测试

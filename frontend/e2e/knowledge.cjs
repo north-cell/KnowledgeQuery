@@ -88,14 +88,6 @@ async function main() {
       {id:31,is_user:true,content:'有哪些文物？'},
       {id:32,is_user:false,content:'青铜器。',status:'completed',run_id:'graph-trace'}
     ]}})
-    if (p==='/agent/sessions/4/documents') return json([])
-    if (p==='/agent/sessions/4/runs') {
-      requests.push(req.postDataJSON())
-      return json({run_id:'run',status:'queued'},202)
-    }
-    if (p==='/agent/runs/run/events') return route.fulfill({contentType:'text/event-stream',body:
-      'data: '+JSON.stringify({v:1,run_id:'run',seq:1,type:'run.completed',payload:{}})+'\n\n'})
-    if (p==='/agent/runs/run') return json({run_id:'run',status:'completed',content:'青铜样品重456克。',evidence:[]})
     if (p==='/chat/sessions/2/stream') {
       requests.push(req.postDataJSON())
       return route.fulfill({contentType:'text/event-stream',body:'data: [START]\n\ndata: 青铜样品重456克。\n\ndata: [DONE]\n\n'})
@@ -120,23 +112,16 @@ async function main() {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
     await page.setViewportSize({width:1440,height:900})
     await page.getByRole('link',{name:'返回问答'}).click()
-    await page.getByRole('textbox',{name:'文档问题'}).waitFor()
-    await page.getByLabel('资料来源').selectOption('private')
-    await page.getByRole('textbox',{name:'文档问题'}).fill('重量是多少？')
-    assert(await page.getByRole('button',{name:'发送',exact:true}).isDisabled())
-    await page.getByRole('checkbox',{name:/同意将问题/}).check()
-    await page.getByRole('button',{name:'发送',exact:true}).click()
-    await page.getByText('青铜样品重456克。',{exact:true}).waitFor()
-    assert.equal(requests[0].kb_id,'private')
-    assert.equal(requests[0].model_consent,true)
-    await page.getByRole('button',{name:'知识库测试',exact:true}).click()
+    await page.getByLabel('资料来源').waitFor()
+    assert.equal(await page.getByRole('navigation',{name:'新建会话'}).getByRole('button').count(),3)
+    assert.equal(await page.getByRole('button',{name:'文档问答',exact:true}).count(),0)
     await page.getByLabel('资料来源').selectOption('private')
     await page.getByRole('checkbox',{name:/同意将问题/}).check()
     await page.locator('textarea:visible').fill('重量是多少？')
     await page.getByRole('button',{name:'开始提问'}).click()
     await page.getByText('青铜样品重456克。',{exact:true}).waitFor()
-    assert.equal(requests[1].kb_id,'private')
-    assert.equal(requests[1].model_consent,true)
+    assert.equal(requests[0].kb_id,'private')
+    assert.equal(requests[0].model_consent,true)
     await page.goto(origin+'/knowledgebase')
     await page.getByRole('button',{name:/我的文档库/}).click()
     await page.getByRole('button',{name:'删除知识库',exact:true}).click()
@@ -282,11 +267,14 @@ async function main() {
     const mobileHeader = await header.boundingBox()
     assert((await scroll.boundingBox()).y>=mobileHeader.y+mobileHeader.height-1)
 
-    // Document mode uses the same right boundary for the original evidence pane.
+    // Archived document sessions retain their original evidence pane.
     guideHistory.push({id:41,is_user:true,content:'测试问题'},
       {id:42,is_user:false,content:'测试答案。[E1]',status:'completed',run_id:'run',evidence:[{ref:'E1',source_id:'doc',title:'测试原文',locator:'全文',excerpt:'原文内容。'.repeat(100),urls:[]}]})
     await page.setViewportSize({width:1440,height:650})
     await page.goto(origin+'/chat?sid=4')
+    await page.getByText('历史文档会话',{exact:true}).waitFor()
+    assert.equal(await page.locator('textarea:visible').count(),0)
+    assert.equal(await page.getByRole('button',{name:'上传文件',exact:true}).count(),0)
     await page.getByRole('button',{name:'查看原文'}).click()
     const evidenceDrawer = page.getByRole('complementary',{name:'资料原文'})
     await evidenceDrawer.waitFor()

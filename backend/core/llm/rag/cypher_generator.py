@@ -22,72 +22,87 @@ class CypherGenerator:
         # 添加一些示例查询来帮助模型理解
         examples = """
 示例查询：
-1. 某博物馆的文物查询：
+1. 普林斯顿大学艺术博物馆收藏了哪些明代文物（未指定条数，展示总数及最多 20 件）：
 MATCH (r:CulturalRelic)-[rel:所在博物馆]->(m:Museum)
-WHERE toLower(m.museum_name) CONTAINS toLower('大英博物馆')
-   OR toLower(m.museum_name) CONTAINS toLower('British Museum')
-   OR toLower(m.museum_name) CONTAINS toLower('大英')
-RETURN r, rel, m LIMIT 5
+WHERE (m.museum_name CONTAINS '普林斯顿' OR toLower(m.museum_name) CONTAINS 'princeton')
+  AND (r.dynasty CONTAINS '明朝' OR r.dynasty CONTAINS '明代')
+WITH r, rel, m ORDER BY r.name
+WITH collect({relic: r, relation: rel, museum: m}) AS matches
+UNWIND matches AS item
+RETURN item.relic AS r, item.relation AS rel, item.museum AS m,
+       size(matches) AS total_count LIMIT 20
 
 2. 某文物的基本信息：
 MATCH (r:CulturalRelic) WHERE r.name = '镂空模纹壶' 
-RETURN r LIMIT 5
+RETURN r
 
 3. 某文物的朝代/年代：
 MATCH (r:CulturalRelic) WHERE r.name = '镂空模纹壶' 
-RETURN r LIMIT 5
+RETURN r
 
 4. 某文物的材质：
 MATCH (r:CulturalRelic) WHERE r.name = '镂空模纹壶' 
-RETURN r LIMIT 5
+RETURN r
 
 5. 某文物的尺寸：
 MATCH (r:CulturalRelic) WHERE r.name = '镂空模纹壶' 
-RETURN r LIMIT 5
+RETURN r
 
 6. 某文物的作者：
 MATCH (r:CulturalRelic) WHERE r.name = '镂空模纹壶' 
-RETURN r LIMIT 5
+RETURN r
 
 7. 某文物收藏于哪个博物馆：
 MATCH (r:CulturalRelic)-[rel:所在博物馆]->(m:Museum)
 WHERE r.name = '镂空模纹壶'
-RETURN r, rel, m LIMIT 5
+RETURN r, rel, m
 
 8. 某博物馆的简介：
 MATCH (m:Museum) 
 WHERE toLower(m.museum_name) CONTAINS toLower('大英博物馆')
    OR toLower(m.museum_name) CONTAINS toLower('British Museum')
    OR toLower(m.museum_name) CONTAINS toLower('大英')
-RETURN m LIMIT 5
+RETURN m
 
 9. 某朝代的所有文物：
 MATCH (r:CulturalRelic) 
 WHERE r.dynasty = '清代'
-RETURN r LIMIT 5
+RETURN r
 
 10. 某类型的所有文物：
 MATCH (r:CulturalRelic) 
 WHERE r.type = '木版画'
-RETURN r LIMIT 5
+RETURN r
 
 11. 某材质的所有文物：
 MATCH (r:CulturalRelic) 
 WHERE r.material_name = '瓷器'
    OR r.matrials = '瓷器'
-RETURN r LIMIT 5
+RETURN r
 
 12. 某博物馆的所有文物（带博物馆信息）：
 MATCH (r:CulturalRelic)-[rel:所在博物馆]->(m:Museum)
 WHERE toLower(m.museum_name) CONTAINS toLower('大英博物馆')
    OR toLower(m.museum_name) CONTAINS toLower('British Museum')
    OR toLower(m.museum_name) CONTAINS toLower('大英')
-RETURN r, rel, m LIMIT 5
+RETURN r, rel, m
 
 13. 某文物的图片：
 MATCH (r:CulturalRelic)-[rel:HAS_IMAGE]->(img:Image)
 WHERE r.name = '镂空模纹壶'
-RETURN r, rel, img LIMIT 5
+RETURN r, rel, img
+
+14. 某博物馆某朝代的馆藏数量：
+MATCH (r:CulturalRelic)-[:所在博物馆]->(m:Museum)
+WHERE m.museum_name CONTAINS '普林斯顿'
+  AND (r.dynasty CONTAINS '明朝' OR r.dynasty CONTAINS '明代')
+RETURN count(DISTINCT r) AS total_count
+
+15. 某博物馆指定数量的文物（例如列出 10 件明代文物）：
+MATCH (r:CulturalRelic)-[rel:所在博物馆]->(m:Museum)
+WHERE m.museum_name CONTAINS '普林斯顿'
+  AND (r.dynasty CONTAINS '明朝' OR r.dynasty CONTAINS '明代')
+RETURN r, rel, m ORDER BY r.name LIMIT 10
 """
         
         messages = [

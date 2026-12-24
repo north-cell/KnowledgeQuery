@@ -9,7 +9,7 @@
     </div>
     <div class="sidebar-content">
       <nav class="main-menu" aria-label="新建会话">
-        <button v-for="type in [4,1,2,3]" :key="type" class="chat-button" :class="{guide:type===4}" @click="createNewSession(type)">
+        <button v-for="type in [1,2,3]" :key="type" class="chat-button" :class="{primary:type===1}" @click="createNewSession(type)">
           <el-icon><component :is="icons[type]"/></el-icon>
           {{ labels[type] }}
           <el-icon class="add"><Plus/></el-icon>
@@ -27,7 +27,7 @@
             @click="switchSession(session.id)"
           >
             <el-icon><component :is="icons[session.type]"/></el-icon>
-            <button class="session-title" :title="session.title">{{ session.type===4 && session.title==='智能导览' ? '文档问答' : session.title }}</button>
+            <button class="session-title" :title="session.title">{{ session.title }}</button>
             <div class="session-actions">
               <el-dropdown trigger="click" @click.stop>
                 <el-icon><MoreFilled /></el-icon>
@@ -94,14 +94,13 @@ import { chatApi } from '../../services/api'
 import PalaceMark from '../PalaceMark.vue'
 import { ChatLineRound, Reading, Connection, Document, Edit, Delete, Plus, MoreFilled, SwitchButton, Fold, ArrowUp } from '@element-plus/icons-vue'
 const icons = {1:ChatLineRound, 2:Reading, 3:Connection, 4:Document}
-const labels = {1:'新建会话',2:'知识库问答',3:'知识图谱问答',4:'文档问答'}
+const labels = {1:'新建会话',2:'知识库问答',3:'知识图谱问答'}
 
 // 会话类型对应的默认标题
 const SESSION_TYPE_TITLES = {
   1: '新对话',
   2: '新知识库问答',
-  3: '新知识图谱问答',
-  4: '文档问答'
+  3: '新知识图谱问答'
 }
 
 const props = defineProps({
@@ -268,8 +267,8 @@ button:focus-visible,.submenu-item:focus-within {outline:2px solid #f1d9a5;outli
 .el-icon {font-size:18px;flex:none}
 .add {font-size:14px;opacity:.75}
 .chat-button:hover,.submenu-item:hover,.submenu-item.active,.submenu-item:focus-within {background:#ffedc821}
-.guide {background:#f4dfb8;color:#72211b;margin-bottom:7px;font-weight:600;height:47px}
-.guide:hover {background:#ffeecf}
+.primary {background:#f4dfb8;color:#72211b;margin-bottom:7px;font-weight:600;height:47px}
+.primary:hover {background:#ffeecf}
 .history-title {margin:27px 12px 12px;color:#e4b996;font-size:12px;letter-spacing:2px}
 .history-title:after {content:"";height:1px;background:#efd4ae47;flex:1}
 .submenu-item {font-size:14px;cursor:pointer;margin:3px 0;color:#f8e4cc;min-height:40px}

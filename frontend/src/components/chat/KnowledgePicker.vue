@@ -2,13 +2,12 @@
 import {computed, onMounted, ref, watch} from 'vue'
 import {knowledgeApi} from '../../services/api'
 
-const props = defineProps({modelValue: String, attachments: Boolean, disabled: Boolean})
+const props = defineProps({modelValue: String, disabled: Boolean})
 const emit = defineEmits(['update:modelValue', 'consent', 'ready'])
 const bases = ref([])
 const error = ref('')
 const consent = ref(false)
-const privateSource = computed(() => props.modelValue === 'uploads' ||
-  bases.value.find(k => k.id === props.modelValue)?.visibility === 'private')
+const privateSource = computed(() => bases.value.find(k => k.id === props.modelValue)?.visibility === 'private')
 watch(() => props.modelValue, () => {
   consent.value = false
   emit('consent', false)
@@ -19,7 +18,7 @@ async function load() {
   try {
     const {data} = await knowledgeApi.list()
     bases.value = data.data
-    if (props.modelValue !== 'uploads' && !bases.value.some(k => k.id === props.modelValue)) {
+    if (!bases.value.some(k => k.id === props.modelValue)) {
       emit('update:modelValue', 'public')
     }
     emit('ready', true)
@@ -33,7 +32,6 @@ onMounted(load)
   <div class="knowledge-picker">
     <label>资料来源
       <select :value="modelValue" :disabled="disabled" @change="$emit('update:modelValue', $event.target.value)">
-        <option v-if="attachments" value="uploads">会话附件</option>
         <option v-for="kb in bases" :key="kb.id" :value="kb.id">
           {{ kb.name }}{{ kb.visibility === 'private' ? '（个人）' : '' }}
         </option>

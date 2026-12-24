@@ -12,6 +12,11 @@ const props = defineProps({
 const emit = defineEmits(['send','stop','files','remove','reload'])
 const draft = ref('')
 const input = ref()
+function useExample(question) {
+  draft.value = question
+  input.value?.focus()
+}
+defineExpose({useExample})
 function submit(e) {
   if (e.isComposing) return
   e.preventDefault()

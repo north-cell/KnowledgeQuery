@@ -189,11 +189,9 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await client.delete(f'{url}/{doc_id}')).status_code, 404)
                 self.assertEqual((await client.delete(f'/knowledgebase/{kid}')).status_code, 404)
                 app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=1)
-                run = await client.post(f'/agent/sessions/{self.sid}/runs', json={
-                    'content':'玉石样品重量是多少？','client_request_id':'kb-api',
-                    'kb_id':kid,'model_consent':True})
-                self.assertEqual(run.status_code, 202, run.text)
-                rid = run.json()['run_id']
+                run = service.create(1, self.sid, '玉石样品重量是多少？', 'kb-api', 'demo',
+                                     kb_id=kid, model_consent=True)
+                rid = run['run_id']
                 if rid in service.tasks:
                     await service.tasks[rid]
                 detail = (await client.get(f'/agent/runs/{rid}')).json()
@@ -408,32 +406,29 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await client.post(path,json={})).status_code,404)
             for path in ('/stream','/messages'):
                 self.assertEqual((await client.post(chat+path,json={'content':'hi'})).status_code,409)
-            self.assertEqual((await client.post('/chat/sessions',json={'type':5})).status_code,422)
+            for session_type in (4, 5):
+                self.assertEqual((await client.post('/chat/sessions',json={'type':session_type})).status_code,422)
+            for session_type in (1, 2, 3):
+                created = (await client.post('/chat/sessions',json={'type':session_type})).json()
+                self.assertEqual(created['data']['type'], session_type)
             with patch.object(service,'db',self.db), patch.object(settings,'AGENT_DEMO',True):
                 docs_url = f'/agent/sessions/{self.sid}/documents'
                 listed = (await client.get(docs_url)).json()
                 self.assertEqual(len(listed), 1)
                 self.assertNotIn('chunks_json', listed[0])
                 self.assertEqual((await client.delete(docs_url + '/' + listed[0]['id'])).status_code, 204)
-                empty = await client.post(f'/agent/sessions/{self.sid}/runs',
+                retired = await client.post(f'/agent/sessions/{self.sid}/runs',
                     json=dict(content='司母戊鼎有多重？',client_request_id='empty'))
-                self.assertEqual(empty.json()['error']['code'], 'documents_required')
+                self.assertEqual(retired.status_code,404)
                 upload = await client.post(docs_url, files={'file':('会议纪要.txt', '青松计划预算为67890元。'.encode(), 'text/plain')})
-                self.assertEqual(upload.status_code,201,upload.text)
-                document_id = upload.json()['id']
-                duplicate = await client.post(docs_url, files={'file':('另存.txt', '青松计划预算为67890元。'.encode(), 'text/plain')})
-                self.assertEqual(duplicate.json()['error']['code'], 'duplicate_document')
-                bad = await client.post(docs_url, files={'file':('坏文件.pdf', b'not pdf', 'application/pdf')})
-                self.assertEqual(bad.status_code,422)
+                self.assertEqual(upload.status_code,405)
+                source = parse_document('会议纪要.txt', '青松计划预算为67890元。'.encode())
+                document_id = service.add_document(1, self.sid, source, 33)['id']
                 app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=2)
                 self.assertEqual((await client.get(docs_url)).status_code,404)
                 self.assertEqual((await client.delete(docs_url+'/'+document_id)).status_code,404)
-                self.assertEqual((await client.post(docs_url,files={'file':('x.txt',b'abc','text/plain')})).status_code,404)
                 app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=1)
-                created = await client.post(f'/agent/sessions/{self.sid}/runs',
-                    json=dict(content='青松计划预算是多少？',client_request_id='test'))
-                self.assertEqual(created.status_code,202)
-                rid = created.json()['run_id']
+                rid = service.create(1, self.sid, '青松计划预算是多少？', 'test', 'demo')['run_id']
                 if rid in service.tasks:
                     await service.tasks[rid]
                 url = '/agent/runs/'+rid
@@ -455,7 +450,7 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await client.delete(docs_url+'/'+document_id)).status_code,204)
                 self.assertEqual((await client.get(url)).json()['evidence'][0]['excerpt'], '原文已移除')
                 # Reattach a document for the cancellation/delete-session test.
-                self.assertEqual((await client.post(docs_url,files={'file':('新资料.txt',b'test document','text/plain')})).status_code,201)
+                service.add_document(1, self.sid, parse_document('新资料.txt', b'test document'), 13)
                 async def pending_answer(*args):
                     await asyncio.sleep(60)
                 with patch('services.agent.run_once', pending_answer):

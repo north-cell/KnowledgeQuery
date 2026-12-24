@@ -84,34 +84,6 @@ export function useAgentRun(sid, updated) {
     } catch { error.value = '无法加载会话，请重试。' }
   }
 
-  async function send(content, knowledge = {}) {
-    if (!content || busy.value) return
-    busy.value = true
-    error.value = ''
-    messages.value.push({is_user:true,content})
-    const start = performance.now()
-    try {
-      const id = crypto.randomUUID()
-      const {data} = await agentApi.create(sid,content,id,knowledge)
-      follow(data,start)
-    } catch (e) {
-      const code = e.response?.data?.error?.code
-      const reason = {
-        documents_required:'请先上传文件，再重新提问。',
-        model_consent_required:'请先确认资料发送授权。',
-        index_not_ready:'所选知识库的向量索引尚未构建，请更新文档。',
-        knowledge_not_found:'所选知识库不存在，请重新选择。'
-      }[code]
-      if (reason) {
-        messages.value.pop()
-        busy.value = false
-        error.value = reason
-      } else {
-        error.value = e.response?.status === 409 ? '已有问答正在进行，请重新加载。' : '提交未确认，请重新加载后查看。'
-      }
-    }
-  }
-
   async function stop() {
     const run = active.value
     if (!run || run.closed) return
@@ -122,5 +94,5 @@ export function useAgentRun(sid, updated) {
     } catch { error.value = '未能确认停止状态，请重新加载。' }
   }
   restore()
-  return { messages, active, busy, error, send, stop, restore }
+  return { messages, active, busy, error, stop, restore }
 }
