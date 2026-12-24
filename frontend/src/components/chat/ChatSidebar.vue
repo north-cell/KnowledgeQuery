@@ -247,15 +247,15 @@ const handleLogout = () => {
 
 <style scoped>
 .sidebar {
-  display:flex; flex-direction:column; flex:none; width:254px; position:relative; z-index:1000;
+  display:flex; flex-direction:column; flex:none; width:var(--chat-sidebar-width,254px); position:relative; z-index:1000;
   background:linear-gradient(160deg,#822b25,#6a211f 55%,#551917); color:#fff5e1;
   transition:margin-left .3s ease; padding:0 18px; box-sizing:border-box;
 }
-.sidebar-collapsed {margin-left:-254px; pointer-events:none}
+.sidebar-collapsed {margin-left:calc(-1 * var(--chat-sidebar-width,254px)); pointer-events:none}
 .sidebar-header,.user-panel,.chat-button,.submenu-item,.user-menu-item,.history-title {display:flex;align-items:center;gap:12px}
 .sidebar-header {padding:30px 3px 36px}
-.mark {width:36px;height:36px;border:1px solid #efcf99;border-radius:5px}
-h1 {margin:0;font:600 23px/1.4 var(--song);letter-spacing:3px}
+.mark {width:36px;height:36px;flex:none;border:1px solid #efcf99;border-radius:5px}
+h1 {margin:0;font:600 23px/1.4 var(--song);letter-spacing:3px;white-space:nowrap}
 button {border:0;padding:0;font:inherit;color:inherit;cursor:pointer;background:transparent;text-align:left}
 button:focus-visible,.submenu-item:focus-within {outline:2px solid #f1d9a5;outline-offset:2px}
 .sidebar-toggle,.add {margin-left:auto}

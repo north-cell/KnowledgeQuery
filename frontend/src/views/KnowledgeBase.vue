@@ -1,7 +1,7 @@
 <script setup>
 import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {ElMessageBox} from 'element-plus'
-import {Document, FolderOpened, Plus, Upload, ArrowLeft} from '@element-plus/icons-vue'
+import {Document, FolderOpened, Plus, Upload, ArrowLeft, Delete} from '@element-plus/icons-vue'
 import PalaceMark from '../components/PalaceMark.vue'
 import {knowledgeApi} from '../services/api'
 
@@ -26,7 +26,8 @@ const descriptions = {
   index_failed:'索引构建失败，请检查检索服务后重新上传',
   index_interrupted:'索引构建中断，请重新上传', indexing_active:'该知识库正在入库',
   knowledge_in_use:'此知识库正在被问答使用，请结束问答后重试',
-  knowledge_read_only:'公共库仅管理员可修改', document_limit:'知识库已达到文档数量上限'
+  knowledge_read_only:'公共库仅管理员可维护，且不能删除公共库', document_limit:'知识库已达到文档数量上限',
+  knowledge_not_found:'知识库不存在或已删除'
 }
 function explain(e) {
   const code = e.response?.data?.error?.code || e.response?.data?.detail
@@ -40,7 +41,7 @@ async function refresh() {
 }
 async function loadDocuments() {
   const id = selected.value
-  if (!id) return
+  if (!id) { documents.value = []; return }
   const {data} = await knowledgeApi.documents(id)
   if (id === selected.value) documents.value = data
 }
@@ -113,6 +114,25 @@ async function remove(doc) {
   } catch (e) { error.value = explain(e) }
   finally { busy.value = false }
 }
+async function removeBase() {
+  const kb = selectedBase.value
+  if (!kb || busy.value) return
+  try {
+    await ElMessageBox.confirm(`确定删除「${kb.name}」及其全部文档吗？文档片段、向量索引和历史引用原文将被移除，已生成的聊天正文仍保留。`, '删除知识库', {
+      type:'warning', confirmButtonText:'删除知识库', cancelButtonText:'取消'
+    })
+  } catch { return }
+  busy.value = true
+  error.value = ''
+  try {
+    await knowledgeApi.removeBase(kb.id)
+    previewing.value = null
+    documents.value = []
+    await refresh()
+    await loadDocuments()
+  } catch (e) { error.value = explain(e) }
+  finally { busy.value = false }
+}
 let poll
 onMounted(() => {
   load()
@@ -135,7 +155,7 @@ onUnmounted(() => clearInterval(poll))
     </header>
     <div class="layout">
       <nav>
-        <div class="nav-heading"><h2>知识库</h2><el-button :icon="Plus" text @click="creating=true">新建</el-button></div>
+        <div class="nav-heading"><h2>知识库</h2><el-button :icon="Plus" text :disabled="busy" @click="creating=true">新建</el-button></div>
         <button v-for="kb in bases" :key="kb.id" class="base" :class="{active:kb.id===selected}"
           :disabled="busy" @click="select(kb.id)">
           <el-icon><FolderOpened/></el-icon>
@@ -147,10 +167,13 @@ onUnmounted(() => clearInterval(poll))
         <template v-if="selectedBase">
           <div class="title">
             <div><h2>{{selectedBase.name}}</h2><p>{{documents.length}} 个文档 · 版本 {{selectedBase.active_revision}}</p></div>
-            <el-button v-if="selectedBase.writable" type="primary" :icon="Upload" :disabled="busy" @click="fileInput.click()">上传文档</el-button>
+            <div v-if="selectedBase.writable" class="base-actions">
+              <el-button v-if="selectedBase.visibility==='private'" type="danger" plain :icon="Delete" :disabled="busy" @click="removeBase">删除知识库</el-button>
+              <el-button type="primary" :icon="Upload" :disabled="busy" @click="fileInput.click()">上传文档</el-button>
+            </div>
             <input ref="fileInput" type="file" accept=".txt,.md,.pdf,.docx" multiple hidden @change="ingest"/>
           </div>
-          <p class="hint" v-if="selectedBase.writable">支持 TXT、Markdown、PDF、DOCX，单文件最大 2 MB。同名文件入库成功后更新原文档。</p>
+          <p class="hint" v-if="selectedBase.writable">支持 TXT、Markdown、PDF、DOCX，单文件最大 2 MB。上传后自动解析并入库，向量检索启用时自动构建向量索引。同名文件入库成功后更新原文档。</p>
           <p v-else class="hint">公共资料库由管理员维护，可在问答中直接选择使用。</p>
           <p v-if="uploading" class="progress" role="status">正在解析并入库 {{uploading}}…</p>
           <div class="empty" v-if="!documents.length && !uploading">
@@ -197,6 +220,9 @@ h1 {font:600 23px var(--song);letter-spacing:2px}
 nav,main {background:#fffdf7;border:1px solid #e3d4be;border-radius:10px;padding:20px}
 main {min-width:0;overflow:hidden}
 .nav-heading,.title {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+.title {flex-wrap:wrap}
+.base-actions {display:flex;flex-wrap:wrap;gap:8px}
+.base-actions :deep(.el-button) {margin-left:0}
 h2 {font:600 20px var(--song)}
 .base {display:flex;width:100%;gap:10px;align-items:center;text-align:left;background:none;border:1px solid transparent;border-radius:6px;padding:12px;color:inherit;cursor:pointer;font:inherit}
 .base.active {background:#f4e5cf;border-color:#dec0a0;color:var(--cinnabar)}

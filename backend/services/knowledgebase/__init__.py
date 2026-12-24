@@ -27,7 +27,7 @@ def now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def redact(db, source_id):
+def redact(db, source_id, kb_id=None):
     rows = db.query(Evidence).filter_by(source_id=source_id).all()
     run_ids = {row.run_id for row in rows}
     for row in rows:
@@ -42,6 +42,17 @@ def redact(db, source_id):
             dict(item, title='原文已移除', excerpt='原文已移除', locator='', urls=[], checked_at=None)
             if item['source_id'] == source_id else item for item in payload['evidence']]
         event.payload_json = payload
+    if kb_id is not None:
+        events = db.query(Event).join(RunKnowledge, RunKnowledge.run_id == Event.run_id).filter(
+            RunKnowledge.kb_id == kb_id, Event.type == 'tool.finished')
+        for event in events:
+            payload = event.payload_json.copy()
+            documents = payload.get('documents', [])
+            if any(item.get('source_id') == source_id for item in documents):
+                payload['documents'] = [
+                    dict(item, title='原文已移除', text='原文已移除', locator='', urls=[])
+                    if item.get('source_id') == source_id else item for item in documents]
+                event.payload_json = payload
 
 
 class KnowledgeService:
@@ -57,7 +68,7 @@ class KnowledgeService:
     def access(self, db, uid, kid, write=False, admin=False, lock=False):
         query = db.query(KnowledgeBase).filter_by(id=kid)
         kb = (query.with_for_update() if lock else query).first()
-        if not kb or (kb.visibility != 'public' and kb.owner_id != uid):
+        if not kb or kb.visibility == 'deleted' or (kb.visibility != 'public' and kb.owner_id != uid):
             raise KnowledgeError(404, 'knowledge_not_found')
         if write and kb.visibility == 'public':
             user = db.get(User, uid) if not admin else None
@@ -69,7 +80,8 @@ class KnowledgeService:
         with self.db() as db:
             user = db.get(User, uid)
             bases = db.query(KnowledgeBase).filter(
-                (KnowledgeBase.visibility == 'public') | (KnowledgeBase.owner_id == uid))
+                (KnowledgeBase.visibility == 'public') |
+                ((KnowledgeBase.visibility == 'private') & (KnowledgeBase.owner_id == uid)))
             return [dict(id=kb.id, name=kb.name, visibility=kb.visibility,
                          active_revision=kb.active_revision,
                          writable=kb.owner_id == uid or bool(user and user.role_type == 1 and kb.visibility == 'public'))
@@ -133,7 +145,7 @@ class KnowledgeService:
 
     def _retire(self, db, doc):
         doc.status = 'deleted'
-        redact(db, doc.id)
+        redact(db, doc.id, doc.kb_id)
         # Retain IDs for vector cleanup, but remove private text immediately.
         for chunk in db.query(Chunk).filter_by(doc_id=doc.id):
             chunk.text = ''
@@ -166,8 +178,17 @@ class KnowledgeService:
             ids = [doc.id for doc in db.query(KnowledgeDocument).filter(
                 (KnowledgeDocument.status == 'deleted') |
                 ((KnowledgeDocument.status == 'failed') & KnowledgeDocument.dense_ready))]
+            deleted_bases = [kb.id for kb in db.query(KnowledgeBase).filter_by(visibility='deleted')]
         for did in ids:
             self.cleanup(did)
+        for kid in deleted_bases:
+            self.cleanup_base(kid)
+
+    def cleanup_base(self, kid):
+        with self.db.begin() as db:
+            kb = db.query(KnowledgeBase).filter_by(id=kid, visibility='deleted').with_for_update().first()
+            if kb and not db.query(KnowledgeDocument.id).filter_by(kb_id=kid).first():
+                db.delete(kb)
 
     def recover(self):
         with self.db.begin() as db:
@@ -259,7 +280,8 @@ class KnowledgeService:
     def rebuild_dense(self):
         """Populate the configured collection for every ready knowledge document."""
         with self.db() as db:
-            knowledge_ids = [(kb.id, kb.owner_id or 0) for kb in db.query(KnowledgeBase)]
+            knowledge_ids = [(kb.id, kb.owner_id or 0) for kb in db.query(KnowledgeBase)
+                             .filter(KnowledgeBase.visibility != 'deleted')]
         rebuilt = 0
         for kid, owner in knowledge_ids:
             with self.db.begin() as db:
@@ -290,6 +312,25 @@ class KnowledgeService:
                 kb.active_revision += 1
             self._retire(db, doc)
         self.cleanup(did)
+
+    def delete_base(self, uid, kid):
+        with self.db.begin() as db:
+            kb = self.access(db, uid, kid, write=True, lock=True)
+            if kb.visibility == 'public':
+                raise KnowledgeError(403, 'knowledge_read_only')
+            documents = db.query(KnowledgeDocument).filter_by(kb_id=kid).all()
+            if any(doc.status == 'indexing' for doc in documents):
+                raise KnowledgeError(409, 'indexing_active')
+            self._idle(db, kid)
+            # Preserve the cleanup IDs until all corresponding vectors are removed.
+            kb.visibility = 'deleted'
+            for doc in documents:
+                if doc.status != 'deleted':
+                    self._retire(db, doc)
+            ids = [doc.id for doc in documents]
+        for did in ids:
+            self.cleanup(did)
+        self.cleanup_base(kid)
 
 
 knowledge = KnowledgeService(SessionLocal)

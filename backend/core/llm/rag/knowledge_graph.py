@@ -5,8 +5,52 @@ import json
 from config.config_info import settings
 import logging
 import asyncio
+import math
 
 logger = logging.getLogger(__name__)
+
+
+class QueryResults(list):
+    """Keep the existing record-list interface and Neo4j's hydrated graph."""
+    def __init__(self, records, graph):
+        super().__init__(records)
+        self.graph = graph
+
+
+def json_value(value):
+    if isinstance(value, dict):
+        return {key: json_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_value(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def query_preview(results):
+    rows = results or []
+    preview = dict(rows=json_value(rows[:30]), row_count=len(rows), nodes=[], relationships=[],
+                   node_count=0, relationship_count=0)
+    graph = getattr(results, 'graph', None)
+    if graph is None:
+        return preview
+    nodes = list(graph.nodes)
+    relationships = list(graph.relationships)
+    preview['node_count'] = len(nodes)
+    preview['relationship_count'] = len(relationships)
+    preview['nodes'] = [dict(id=node.element_id, labels=sorted(node.labels),
+                             properties=json_value(dict(node))) for node in nodes[:30]]
+    ids = {node['id'] for node in preview['nodes']}
+    preview['relationships'] = [dict(id=rel.element_id, type=rel.type,
+                                     source=rel.start_node.element_id, target=rel.end_node.element_id,
+                                     properties=json_value(dict(rel)))
+                                for rel in relationships
+                                if rel.start_node is not None and rel.end_node is not None
+                                and rel.start_node.element_id in ids and rel.end_node.element_id in ids][:60]
+    return preview
+
 
 class KnowledgeGraph:
     def __init__(self):
@@ -56,8 +100,9 @@ class KnowledgeGraph:
         try:
             async with self.driver.session() as session:
                 result = await session.run(cypher_query)
+                graph = await result.graph()
                 records = await result.data()
-                return records
+                return QueryResults(records, graph)
         except ServiceUnavailable as e:
             logger.error(f"Neo4j服务不可用: {str(e)}")
             raise Exception("Neo4j数据库服务未启动或无法访问，请确保数据库服务正在运行。")
@@ -97,4 +142,4 @@ class KnowledgeGraph:
             return "\n".join(formatted_text)
         except Exception as e:
             logger.error(f"格式化查询结果失败: {str(e)}")
-            return str(results)  # 如果格式化失败，返回原始结果 
+            return str(results)  # 如果格式化失败，返回原始结果

@@ -150,6 +150,7 @@ export default api;
 export const knowledgeApi = {
   list: () => api.get('/knowledgebase/'),
   create: name => api.post('/knowledgebase/', {name}),
+  removeBase: id => api.delete(`/knowledgebase/${id}`, {timeout: 300000}),
   documents: id => api.get(`/knowledgebase/${id}/documents`),
   upload: (id, file) => {
     const body = new FormData()

@@ -107,6 +107,58 @@ class Runs(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db.query(Chunk).filter_by(doc_id=first.id).count(), 0)
         dense.delete.assert_called()
 
+    async def test_delete_base_redacts_trace_and_retries_vector_cleanup(self):
+        from unittest.mock import Mock
+        from core.databases.knowledge import KnowledgeBase, KnowledgeDocument, Chunk
+        from core.llm import ai_llm
+
+        dense = Mock()
+        kb = KnowledgeService(self.db, mode='lexical', dense=dense, build_dense=True)
+        self.service.knowledge = kb
+        kid = kb.create(1, '待删除资料')['id']
+        source = parse_document('样品.txt', '玉石样品重量为456克。'.encode())
+        kb.ingest(1, kid, source, 32)
+        with self.assertRaisesRegex(KnowledgeError, 'knowledge_not_found'):
+            kb.delete_base(2, kid)
+        with self.assertRaisesRegex(KnowledgeError, 'knowledge_read_only'):
+            kb.delete_base(1, 'public')
+        with self.db.begin() as db:
+            session = ChatSession(user_id=1, type=2, title='知识库问答')
+            db.add(session)
+            db.flush()
+            sid = session.id
+
+        async def answer(messages, **kwargs):
+            yield '样品重456克。'
+
+        with patch.object(ai_llm, 'get_streaming_response', answer):
+            rid = self.service.create(1, sid, '玉石样品重量', 'trace', 'deepseek-flash',
+                                      legacy=True, kb_id=kid, model_consent=True)['run_id']
+            with self.assertRaisesRegex(KnowledgeError, 'knowledge_in_use'):
+                kb.delete_base(1, kid)
+            await self.service.tasks[rid]
+        frames, _ = self.service.read(1, rid, 0)
+        result = next(e['payload'] for e in frames if e['type']=='tool.finished')
+        self.assertIn('456', result['documents'][0]['text'])
+        dense.delete.side_effect = RuntimeError('Milvus unavailable')
+        kb.delete_base(1, kid)
+        self.assertNotIn(kid, [item['id'] for item in kb.list(1)])
+        with self.assertRaisesRegex(KnowledgeError, 'knowledge_not_found'):
+            kb.documents(1, kid)
+        frames, _ = self.service.read(1, rid, 0)
+        result = next(e['payload'] for e in frames if e['type']=='tool.finished')
+        self.assertEqual(result['documents'][0]['text'], '原文已移除')
+        self.assertIn('456', self.service.detail(1, rid)['content'])
+        with self.db() as db:
+            self.assertEqual(db.get(KnowledgeBase, kid).visibility, 'deleted')
+            self.assertEqual(db.query(Chunk).filter_by(doc_id=source.id).one().text, '')
+        dense.delete.side_effect = None
+        kb.cleanup_pending()
+        with self.db() as db:
+            self.assertIsNone(db.get(KnowledgeBase, kid))
+            self.assertIsNone(db.get(KnowledgeDocument, source.id))
+            self.assertEqual(db.query(Chunk).filter_by(doc_id=source.id).count(), 0)
+
     async def test_knowledgebase_api_and_replacement(self):
         from core.auth.jwt import TokenData, get_current_user
         from config.config_info import settings
@@ -135,6 +187,7 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await client.get(url)).status_code, 404)
                 self.assertEqual((await client.get(f'{url}/{doc_id}/chunks')).status_code, 404)
                 self.assertEqual((await client.delete(f'{url}/{doc_id}')).status_code, 404)
+                self.assertEqual((await client.delete(f'/knowledgebase/{kid}')).status_code, 404)
                 app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=1)
                 run = await client.post(f'/agent/sessions/{self.sid}/runs', json={
                     'content':'玉石样品重量是多少？','client_request_id':'kb-api',
@@ -146,6 +199,9 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                 detail = (await client.get(f'/agent/runs/{rid}')).json()
                 self.assertIn('456', detail['content'])
                 self.assertEqual((await client.delete(f'{url}/{doc_id}')).status_code, 204)
+                self.assertEqual((await client.delete(f'/knowledgebase/{kid}')).status_code, 204)
+                self.assertEqual((await client.get(url)).status_code, 404)
+                self.assertEqual((await client.delete('/knowledgebase/public')).status_code, 403)
 
     async def test_duplicate_owner_and_cancel(self):
         service = self.service

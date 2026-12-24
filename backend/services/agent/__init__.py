@@ -250,6 +250,10 @@ class RunService:
                 if not run:
                     raise asyncio.CancelledError
                 keys = ('text',) if kind == 'answer.delta' else ('name','status','hits','error_code','count')
+                if kind == 'tool.finished' and session_type == 2 and payload.get('name') == 'search_docs':
+                    keys += ('documents',)
+                if kind == 'tool.finished' and session_type == 3:
+                    keys += ('cypher', 'result')
                 append(db, run, kind, {k: payload[k] for k in keys if k in payload})
             if kind == 'tool.started':
                 active_tool = payload['name']

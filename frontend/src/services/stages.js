@@ -40,7 +40,7 @@ export function describe(event) {
     case 'context.ready': return '准备对话上下文 · ' + p.count + ' 条消息'
     case 'context.retrieved': return '整理检索结果 · ' + p.count + ' 条'
     case 'tool.started': return '调用工具 · ' + p.name
-    case 'tool.finished': return p.name + ' · ' + ({error:'调用失败',timeout:'调用超时',empty:'未命中'}[p.status] ?? (p.hits == null ? '执行完成' : '命中 ' + p.hits + ' 条资料'))
+    case 'tool.finished': return p.name + ' · ' + ({error:'调用失败',timeout:'调用超时',empty:'未命中'}[p.status] ?? (p.hits == null ? '执行完成' : p.name === 'neo4j.query' ? '返回 ' + p.hits + ' 条记录' : '命中 ' + p.hits + ' 条资料'))
     case 'answer.fallback': return '知识库无命中，切换为普通回答'
     case 'answer.started': return '开始生成回答'
     case 'answer.validated': return '格式与引用编号校验通过 · 引用 ' + p.hits + ' 条'

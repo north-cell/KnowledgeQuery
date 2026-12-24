@@ -6,6 +6,7 @@ import GalleryOpening from './GalleryOpening.vue'
 import RunTimeline from './RunTimeline.vue'
 import EvidenceDrawer from './EvidenceDrawer.vue'
 import ExecutionDrawer from './ExecutionDrawer.vue'
+import PaneDivider from './PaneDivider.vue'
 import MessageComposer from './MessageComposer.vue'
 import KnowledgePicker from './KnowledgePicker.vue'
 
@@ -175,6 +176,7 @@ function first(m) {return source(m,m.content.match(/\[E\d+\]/)?.[0])}
           @send="question" @stop="stop"/>
       </footer>
     </main>
+    <PaneDivider v-if="selected || selectedRun" side="right" />
     <EvidenceDrawer v-if="selected" :key="selected.item.source_id || selected.item.ref" v-bind="selected" @close="close" />
     <ExecutionDrawer v-else-if="selectedRun" :key="selectedRun" :rid="selectedRun" @close="close" />
   </section>

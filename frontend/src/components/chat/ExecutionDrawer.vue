@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { agentApi } from '../../services/api'
-import { accept, frames } from '../../services/stream'
+import { accept, frames, trusted } from '../../services/stream'
 import { describe, stage, toolLabel } from '../../services/stages'
+import GraphResult from './GraphResult.vue'
 
 const props = defineProps({rid:{type:String,required:true},standalone:Boolean})
 const emit = defineEmits(['close'])
@@ -111,34 +112,50 @@ async function stop() {
       <div>执行过程</div>
       <button ref="closeButton" type="button" class="close" aria-label="关闭执行过程" @click="close">×</button>
     </header>
-    <p v-if="run.session_type" class="mode">{{ modeNames[run.session_type] }}</p>
-    <h2 v-if="run.question">{{ run.question }}</h2>
-    <div class="run-summary">
-      <strong role="status" :class="{running:!done}">{{ error ? '记录连接异常' : current }}</strong>
-      <small v-if="run.model">{{ run.model }}</small>
-      <small v-if="!expired">工具调用 {{ tools.length }} 次</small>
-      <button v-if="run.status && !done" class="action" :disabled="stopping" @click="stop">停止执行</button>
+    <div class="drawer-scroll">
+      <p v-if="run.session_type" class="mode">{{ modeNames[run.session_type] }}</p>
+      <h2 v-if="run.question">{{ run.question }}</h2>
+      <div class="run-summary">
+        <strong role="status" :class="{running:!done}">{{ error ? '记录连接异常' : current }}</strong>
+        <small v-if="run.model">{{ run.model }}</small>
+        <small v-if="!expired">工具调用 {{ tools.length }} 次</small>
+        <button v-if="run.status && !done" class="action" :disabled="stopping" @click="stop">停止执行</button>
+      </div>
+      <p v-if="error" role="alert" class="error">{{ error }} <button v-if="!following" class="action" @click="follow">重新连接</button></p>
+      <p v-if="expired" class="notice">执行记录已超过 24 小时，最终状态仍可查看。</p>
+      <p v-else-if="!events.length && following" class="notice">正在读取执行记录…</p>
+      <ol v-else class="timeline">
+        <li v-for="event in rows" :key="event.seq">
+          <div class="timeline-time"><time :datetime="event.created_at">{{ time(event.created_at) }}</time></div>
+          <div class="timeline-detail">
+            <div>{{ describe(event) }}</div>
+            <small v-if="event.type==='tool.started'">{{ toolLabel(event.payload.name) }}</small>
+            <div v-if="event.type==='tool.finished' && event.payload.documents?.length" class="tool-result">
+              <details v-for="(doc,i) in event.payload.documents" :key="i" class="document-result">
+                <summary>{{i+1}}. {{doc.title}}</summary>
+                <small v-if="doc.locator">{{doc.locator}}</small>
+                <p>{{doc.text}}</p>
+                <a v-for="(url,j) in doc.urls?.filter(trusted)" :key="url" :href="url" target="_blank" rel="noopener noreferrer">来源 {{j+1}} ↗</a>
+              </details>
+            </div>
+            <details v-if="event.type==='tool.finished' && event.payload.cypher" class="tool-result" open>
+              <summary>Cypher 查询语句</summary>
+              <pre>{{event.payload.cypher}}</pre>
+            </details>
+            <GraphResult v-if="event.type==='tool.finished' && event.payload.result" class="tool-result" :result="event.payload.result"/>
+          </div>
+        </li>
+      </ol>
+      <article v-if="standalone && run.content"><h3>最终回答</h3>{{ run.content }}</article>
+      <footer>本地时间 · 执行事件保留 24 小时</footer>
     </div>
-    <p v-if="error" role="alert" class="error">{{ error }} <button v-if="!following" class="action" @click="follow">重新连接</button></p>
-    <p v-if="expired" class="notice">执行记录已超过 24 小时，最终状态仍可查看。</p>
-    <p v-else-if="!events.length && following" class="notice">正在读取执行记录…</p>
-    <ol v-else class="timeline">
-      <li v-for="event in rows" :key="event.seq">
-        <div class="timeline-time"><time :datetime="event.created_at">{{ time(event.created_at) }}</time></div>
-        <div class="timeline-detail">
-          <div>{{ describe(event) }}</div>
-          <small v-if="event.type==='tool.started'">{{ toolLabel(event.payload.name) }}</small>
-        </div>
-      </li>
-    </ol>
-    <article v-if="standalone && run.content"><h3>最终回答</h3>{{ run.content }}</article>
-    <footer>本地时间 · 执行事件保留 24 小时</footer>
   </aside>
 </template>
 
 <style scoped>
-.execution-drawer {width:360px;flex:0 0 360px;max-width:100%;min-width:0;background:#fffaf0;overflow:auto;padding:24px;border-left:1px solid #d7bd9a;overflow-wrap:anywhere;color:#372c24}
-header {position:sticky;top:0;z-index:1;background:#fffaf0;display:flex;justify-content:space-between;align-items:center;padding-bottom:12px;margin-bottom:20px;border-bottom:1px solid #decaab;color:var(--cinnabar);font:600 19px var(--song)}
+.execution-drawer {display:flex;flex-direction:column;width:var(--chat-right-width,440px);flex:0 0 var(--chat-right-width,440px);max-width:100%;min-width:0;min-height:0;background:#fffaf0;overflow:hidden;border-left:1px solid #d7bd9a;overflow-wrap:anywhere;color:#372c24}
+header {flex:none;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:20px 24px 12px;background:#fffaf0;border-bottom:1px solid #decaab;color:var(--cinnabar);font:600 19px var(--song)}
+.drawer-scroll {flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:20px 24px 24px}
 .close {border:0;background:transparent;color:inherit;font-size:24px;cursor:pointer}
 .mode {font-size:12px;color:#8f6a43;letter-spacing:2px;margin:0 0 8px}
 h2 {font:600 20px/1.5 var(--song);margin:0 0 16px}
@@ -159,9 +176,15 @@ time {font:11px/1.6 monospace}
 .timeline li:last-child .timeline-detail {border-color:transparent;color:var(--cinnabar);padding-bottom:0}
 .timeline li:last-child .timeline-detail:before {background:var(--cinnabar)}
 .timeline-detail small {display:block;margin-top:4px}
+.tool-result {margin-top:9px;font-size:13px;color:#372c24;min-width:0}
+.document-result {border:1px solid #e0cdb0;border-radius:5px;padding:8px 9px;background:#fffcf5;margin-bottom:6px}
+summary {cursor:pointer;color:#8f4a2e;font-weight:500}
+.document-result p {margin:8px 0;white-space:pre-wrap;line-height:1.65}
+.document-result a {display:inline-block;color:var(--cinnabar);margin:2px 10px 0 0;font-size:12px}
+pre {white-space:pre-wrap;overflow-wrap:anywhere;background:#f3e9d6;border:1px solid #e0cdb0;border-radius:5px;margin:6px 0 0;padding:8px;font:12px/1.6 monospace;color:#4f3827}
 footer {margin-top:20px}
 article {white-space:pre-wrap;line-height:1.8}
-.standalone {width:min(780px,100%);max-width:780px;margin:auto;border-left:0;min-height:100dvh}
+.standalone {width:min(780px,100%);max-width:780px;height:100dvh;margin:auto;border-left:0}
 @media(max-width:1000px){
   .execution-drawer:not(.standalone) {position:fixed;inset:auto 0 0;width:100%;max-height:64dvh;border-radius:20px 20px 0 0;box-shadow:0 -8px 40px #16201f26;z-index:1100}
 }

@@ -41,14 +41,15 @@ class WorkflowTraceTests(unittest.IsolatedAsyncioTestCase):
         options = dict(trace=self.trace, passages=(passage,), retriever=search)
         result = [chunk async for chunk in self.llm.get_kb_streaming_response(self.messages, **options)]
         self.assertEqual(result, ['测试回答'])
-        self.assertIn(('tool.finished', {'name':'search_docs','status':'ok','hits':1}), self.events)
+        self.assertIn(('tool.finished', {'name':'search_docs','status':'ok','hits':1,
+            'documents':[{'title':'标题','locator':'全文','text':'测试资料','urls':(),'source_id':'doc'}]}), self.events)
         self.assertIn(('context.retrieved', {'count':1}), self.events)
         self.events.clear()
         self.llm.async_client.chat.completions.create.reset_mock()
         search.return_value = ([], [])
         result = [chunk async for chunk in self.llm.get_kb_streaming_response(self.messages, **options)]
         self.assertEqual(result, ['资料不足，未找到相关依据。'])
-        self.assertIn(('tool.finished', {'name':'search_docs','status':'empty','hits':0}), self.events)
+        self.assertIn(('tool.finished', {'name':'search_docs','status':'empty','hits':0,'documents':[]}), self.events)
         self.llm.async_client.chat.completions.create.assert_not_called()
 
     async def test_graph_trace(self):
@@ -59,5 +60,30 @@ class WorkflowTraceTests(unittest.IsolatedAsyncioTestCase):
             result = [chunk async for chunk in self.llm.get_kg_streaming_response(self.messages,trace=self.trace)]
         self.assertEqual(result,['测试回答'])
         self.assertEqual([p['name'] for k,p in self.events if k=='tool.started'],['cypher.generate','neo4j.query'])
-        self.assertIn(('tool.finished',{'name':'neo4j.query','status':'ok','hits':1}),self.events)
+        self.assertIn(('tool.finished', {'name':'cypher.generate','status':'ok',
+                                       'cypher':'MATCH (n) RETURN n LIMIT 1'}), self.events)
+        preview = next(p['result'] for k,p in self.events if k=='tool.finished' and p['name']=='neo4j.query')
+        self.assertEqual(preview['rows'], [{'name':'示例'}])
+        self.assertEqual(preview['nodes'], [])
         graph.close.assert_awaited_once()
+
+    async def test_cypher_language_fence(self):
+        from core.llm.rag.cypher_generator import CypherGenerator
+        client = SimpleNamespace(get_response=AsyncMock(return_value='```cypher\nMATCH (n) RETURN n LIMIT 5\n```'))
+        self.assertEqual(await CypherGenerator(client).generate_cypher('测试'), 'MATCH (n) RETURN n LIMIT 5')
+
+    def test_graph_preview_preserves_actual_relationship(self):
+        from neo4j.graph import Graph, Node
+        from core.llm.rag.knowledge_graph import QueryResults, query_preview
+
+        graph = Graph()
+        relic = Node(graph, 'relic', 1, ['CulturalRelic'], {'name':'青铜器'})
+        museum = Node(graph, 'museum', 2, ['Museum'], {'museum_name':'国博'})
+        relationship = graph.relationship_type('所在博物馆')(graph, 'rel', 3, {})
+        relationship._start_node, relationship._end_node = relic, museum
+        records = QueryResults([{'r':dict(relic), 'm':dict(museum)}],
+                               SimpleNamespace(nodes=[relic, museum], relationships=[relationship]))
+        preview = query_preview(records)
+        self.assertEqual(preview['nodes'][0]['properties'], {'name':'青铜器'})
+        self.assertEqual(preview['relationships'], [{'id':'rel','type':'所在博物馆',
+                                                  'source':'relic','target':'museum','properties':{}}])

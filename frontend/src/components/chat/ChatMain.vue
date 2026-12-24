@@ -118,6 +118,7 @@
       </div>
     </div>
   </div>
+  <PaneDivider v-if="sessionType!==4 && selectedRun" side="right" />
   <ExecutionDrawer v-if="sessionType!==4 && selectedRun" :key="selectedRun" :rid="selectedRun" @close="closeExecution" />
 </template>
 
@@ -128,6 +129,7 @@ import GuideChat from './GuideChat.vue'
 import KnowledgePicker from './KnowledgePicker.vue'
 import RunTimeline from './RunTimeline.vue'
 import ExecutionDrawer from './ExecutionDrawer.vue'
+import PaneDivider from './PaneDivider.vue'
 import { legacy, frames, accept } from '../../services/stream'
 import { ref, reactive, nextTick, watch, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'

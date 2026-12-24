@@ -23,6 +23,12 @@ def create(body: CreateKnowledge, user=Depends(get_current_user)):
     return knowledge.create(user.user_id, body.name)
 
 
+@router.delete('/{kid}', status_code=204)
+def remove_base(kid: str, user=Depends(get_current_user)):
+    knowledge.delete_base(user.user_id, kid)
+    return Response(status_code=204)
+
+
 @router.get('/{kid}/documents')
 def documents(kid: str, user=Depends(get_current_user)):
     return knowledge.documents(user.user_id, kid)
