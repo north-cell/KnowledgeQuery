@@ -27,7 +27,6 @@ Thumbs.db
 .gradio/
 documents_stored/
 *.log
-/algorithm/Demo_RAG_v2/volumes/
 *.db
 *.sqlite
 *.sqlite3

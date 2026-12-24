@@ -13,7 +13,7 @@ def hash_password(password: str) -> str:
     return md5.hexdigest()
 
 # 注册服务
-def register_user(db: Session, phone_number: str, password: str, id_number: str, name: str):
+def register_user(db: Session, phone_number: str, password: str, name: str):
     # 检查电话号码是否已被注册
     existing_user = db.query(User).filter(User.phone_number == phone_number).first()
     if existing_user:
@@ -27,7 +27,6 @@ def register_user(db: Session, phone_number: str, password: str, id_number: str,
     new_user = User(
         phone_number=phone_number,
         password=hashed_password,
-        id_number=id_number,
         name=name
     )
     

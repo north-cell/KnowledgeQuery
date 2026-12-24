@@ -276,7 +276,7 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 .\venv\Scripts\python.exe test/rag_recall/compare.py --mode hybrid --rerank-model data/reranker_mmarco
 ```
 
-上面的命令沿用旧 100 条样本及其 30 道开发题。新国博语料评测使用 `--source resources/knowledgebase/中国国家博物馆_RAG初始语料.txt --cases test/rag_recall/nmc_cases.json`，并为 BGE 增加 `--embedding-model BAAI/bge-base-zh-v1.5 --dimension 768 --query-prefix '为这个句子生成表示以用于检索相关文章：' --index-type FLAT --candidate-k 20 --rerank-k 20`。`--mode` 可重复指定以共用实验集合，`--reuse-index` 可复用已经核验的实验向量。实验输出位于本地 `backend/reports/`。新语料默认采用混合检索，重排序可按需求启用。开发集表现不代表真实用户问题的准确率。
+上面的命令沿用 `backend/test/rag_recall/故宫国博.txt` 中的旧 100 条样本及其 30 道开发题。新国博语料评测使用 `--source resources/knowledgebase/中国国家博物馆_RAG初始语料.txt --cases test/rag_recall/nmc_cases.json`，并为 BGE 增加 `--embedding-model BAAI/bge-base-zh-v1.5 --dimension 768 --query-prefix '为这个句子生成表示以用于检索相关文章：' --index-type FLAT --candidate-k 20 --rerank-k 20`。`--mode` 可重复指定以共用实验集合，`--reuse-index` 可复用已经核验的实验向量。实验输出位于本地 `backend/reports/`。新语料默认采用混合检索，重排序可按需求启用。开发集表现不代表真实用户问题的准确率。
 
 ## 5. 常用检查和故障排查
 
@@ -331,6 +331,7 @@ KnowledgeQuery/
 │   ├── services/                   # 业务逻辑和知识库入库服务
 │   ├── resources/knowledgebase/    # 公共知识库初始语料
 │   ├── test/                       # 单测及 RAG、知识图谱实验
+│   │   └── rag_recall/             # RAG 评测脚本、旧评测语料及题集
 │   ├── integration/                # 数据库集成测试
 │   ├── main.py
 │   └── requirements.txt
@@ -340,7 +341,6 @@ KnowledgeQuery/
 │   ├── package.json
 │   └── package-lock.json
 ├── algorithm/
-│   ├── Demo_RAG_v2/                # 历史 RAG 实验和旧评测样本
 │   └── Demo_Graph_v2/              # 历史知识图谱实验
 └── british-museum.csv               # 大英博物馆样例数据
 ```

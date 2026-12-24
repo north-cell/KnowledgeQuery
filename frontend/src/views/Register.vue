@@ -10,10 +10,6 @@
       <el-input v-model="registerForm.phone_number" aria-label="手机号" autocomplete="tel"
                 placeholder="请输入手机号" prefix-icon="Iphone" inputmode="tel" maxlength="11" />
     </el-form-item>
-    <el-form-item prop="id_number">
-      <el-input v-model="registerForm.id_number" aria-label="身份证号" autocomplete="off"
-                placeholder="请输入身份证号" prefix-icon="Postcard" />
-    </el-form-item>
     <el-form-item prop="password">
       <el-input v-model="registerForm.password" aria-label="密码" autocomplete="new-password"
                 placeholder="请输入密码（至少 6 位）" prefix-icon="Lock" type="password" show-password />
@@ -46,7 +42,6 @@ const agreement = ref(false)
 const registerForm = reactive({
   name: '',
   phone_number: '',
-  id_number: '',
   password: '',
   confirmPassword: ''
 })
@@ -68,10 +63,6 @@ const rules = reactive({
   phone_number: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
     { pattern: /^1[3-9]\d{9}$/, message: '请输入有效的11位手机号码', trigger: 'blur' }
-  ],
-  id_number: [
-    { required: true, message: '请输入身份证号', trigger: 'blur' },
-    { pattern: /(^\d{15}$)|(^\d{18}$)|(^\d{17}(\d|X|x)$)/, message: '请输入有效的身份证号', trigger: 'blur' }
   ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
@@ -99,7 +90,6 @@ const handleRegister = async () => {
       const submitData = {
         name: registerForm.name,
         phone_number: registerForm.phone_number,
-        id_number: registerForm.id_number,
         password: registerForm.password
       }
       

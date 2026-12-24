@@ -43,11 +43,15 @@ def migrate(bind):
                       KnowledgeBase, KnowledgeDocument, Chunk, RunKnowledge):
             table = model.__table__
             table.create(conn, checkfirst=True)
+            if model is User and any(
+                    column['name'] == 'id_number' and not column['nullable']
+                    for column in inspect(conn).get_columns(table.name)):
+                conn.exec_driver_sql("ALTER TABLE `user` MODIFY COLUMN `id_number` VARCHAR(18) NULL COMMENT '身份证号'")
             verify(conn, table)
         versions = set(conn.scalars(select(Version.version)))
-        if versions - {0, 1, 2, 3}:
+        if versions - {0, 1, 2, 3, 4}:
             raise RuntimeError('Unknown schema version')
-        for version in (0, 1, 2, 3):
+        for version in (0, 1, 2, 3, 4):
             if version not in versions:
                 conn.execute(Version.__table__.insert().values(version=version))
         if not conn.scalar(select(KnowledgeBase.id).where(KnowledgeBase.id == 'public')):

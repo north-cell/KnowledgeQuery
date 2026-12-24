@@ -10,7 +10,6 @@ from fastapi.security import OAuth2PasswordRequestForm
 class UserRegisterRequest(BaseModel):
     phone_number: str
     password: str
-    id_number: str
     name: str
 
 class UserLoginRequest(BaseModel):
@@ -22,7 +21,7 @@ router = APIRouter()
 @router.post("/register", summary="用户注册")
 async def register(request: UserRegisterRequest, db: Session = Depends(get_db)):
     try:
-        user = register_user(db, request.phone_number, request.password, request.id_number, request.name)
+        user = register_user(db, request.phone_number, request.password, request.name)
         return {
             "code": 200,
             "message": "注册成功",

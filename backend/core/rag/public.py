@@ -7,7 +7,7 @@ from .sections import parse_sections
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 PUBLIC_SOURCE = BACKEND_DIR / 'resources/knowledgebase/中国国家博物馆_RAG初始语料.txt'
-LEGACY_PUBLIC_SOURCE = BACKEND_DIR.parent / 'algorithm/Demo_RAG_v2/故宫国博.txt'
+LEGACY_PUBLIC_SOURCE = BACKEND_DIR / 'test/rag_recall/故宫国博.txt'
 
 
 def public_source(path):

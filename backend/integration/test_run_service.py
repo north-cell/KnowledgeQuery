@@ -4,7 +4,7 @@ from uuid import uuid4
 from unittest.mock import patch
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
-from core.databases import engine, ChatSession, ChatMessage
+from core.databases import engine, ChatSession, ChatMessage, User
 from core.databases.migrate_agent import migrate
 from core.databases.agent import Run, Event, Evidence, Document
 from core.databases.knowledge import RunKnowledge
@@ -27,6 +27,10 @@ class Runs(unittest.IsolatedAsyncioTestCase):
         migrate(cls.engine)
         with cls.db.begin() as db:
             db.add(ChatSession(type=1, user_id=1, title='保留'))
+            db.add(User(phone_number='13900000001', password='legacy',
+                        name='旧用户', id_number='123456789012345678'))
+        with cls.engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE `user` MODIFY COLUMN `id_number` VARCHAR(18) NOT NULL COMMENT '身份证号'")
         for table in (RunKnowledge, Evidence, Event, Run, Document):
             table.__table__.drop(cls.engine)
         with cls.engine.begin() as conn:
@@ -35,6 +39,7 @@ class Runs(unittest.IsolatedAsyncioTestCase):
         migrate(cls.engine)
         with cls.db() as db:
             assert db.get(ChatSession, 1).title == '保留'
+            assert db.query(User).filter_by(phone_number='13900000001').one().id_number == '123456789012345678'
 
     @classmethod
     def cleanup_db(cls):
@@ -334,6 +339,15 @@ class Runs(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(app.dependency_overrides.clear)
         chat = f'/chat/sessions/{self.sid}'
         async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test/v1/api/') as client:
+            registration = {'phone_number': '13900000002', 'password': 'test-secret', 'name': '新用户'}
+            result = (await client.post('/account/register', json=registration)).json()
+            self.assertEqual(result['code'], 200, result)
+            with self.db() as db:
+                self.assertIsNone(db.get(User, result['data']['user_id']).id_number)
+            login = (await client.post('/account/login', json={
+                'phone_number': registration['phone_number'], 'password': registration['password']
+            })).json()
+            self.assertEqual(login['code'], 200, login)
             for path in ('/account/reset_password','/account/check_user'):
                 self.assertEqual((await client.post(path,json={})).status_code,404)
             for path in ('/stream','/messages'):

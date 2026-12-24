@@ -11,9 +11,10 @@ from time import perf_counter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from core.rag.lexical import B, K1, TOP_K, build_index, search
+from core.rag.public import LEGACY_PUBLIC_SOURCE
 from core.rag.sections import parse_sections
 
-CORPUS_PATH = Path("algorithm/Demo_RAG_v2/故宫国博.txt")
+CORPUS_PATH = LEGACY_PUBLIC_SOURCE
 CASES_PATH = Path("backend/test/rag_recall/cases.json")
 
 
