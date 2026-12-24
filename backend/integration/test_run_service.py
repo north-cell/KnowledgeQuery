@@ -55,12 +55,12 @@ class Runs(unittest.IsolatedAsyncioTestCase):
     async def test_knowledgebase_ingest_permissions_versions_and_deletion(self):
         from unittest.mock import Mock
         from core.databases.knowledge import Chunk
-        from services.knowledgebase.ingest import PUBLIC_SOURCE, public_source
+        from core.rag.public import LEGACY_PUBLIC_SOURCE, public_source
 
         dense = Mock()
         kb = KnowledgeService(self.db, mode='lexical', dense=dense, build_dense=True)
         self.service.knowledge = kb
-        public, size = public_source(PUBLIC_SOURCE)
+        public, size = public_source(LEGACY_PUBLIC_SOURCE)
         self.assertEqual(kb.ingest(0, 'public', public, size, admin=True)['chunk_count'], 100)
         with self.db() as db:
             self.assertEqual(len(kb.snapshot(db, 2, 'public')), 100)
@@ -177,7 +177,8 @@ class Runs(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[get_db] = isolated
         app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=1)
         self.addCleanup(app.dependency_overrides.clear)
-        with patch.object(service,'db',self.db):
+        kb = KnowledgeService(self.db, mode='lexical', build_dense=False)
+        with patch.object(service,'db',self.db), patch.object(service,'knowledge',kb):
             async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test') as client:
                 for mode, method, tool in [
                     (1,'get_streaming_response',None),

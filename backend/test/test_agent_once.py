@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 from core.agent.contracts import AgentError, ToolContext
 from core.agent.model import FakeModel
 from core.agent.runner import run_once
+from core.rag.public import LEGACY_PUBLIC_SOURCE
 
 
 CALL = dict(name='search_docs', arguments={'query': '司母戊鼎', 'k': 1}, tool_call_id='original')
@@ -16,7 +17,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
     async def ask(self, decision=CALL, answer=ANSWER, **kwargs):
         self.emit = AsyncMock()
         self.model = FakeModel(decision, answer)
-        return await run_once('司母戊鼎有多重？', self.model, ToolContext(1, **kwargs), self.emit)
+        return await run_once('司母戊鼎有多重？', self.model, ToolContext(1, source=LEGACY_PUBLIC_SOURCE, **kwargs), self.emit)
 
     async def test_greet_and_clarify(self):
         for name in ('greet', 'clarify'):
@@ -78,6 +79,21 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['claims'], ANSWER['claims'])
         self.assertEqual(create.await_count, 3)
         self.assertNotIn('tools', create.await_args.kwargs)
+
+    async def test_model_decision_fallback_uses_original_question(self):
+        import json
+        from types import SimpleNamespace
+        from core.agent.model import ChatModel
+
+        def reply(content):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+        create = AsyncMock(side_effect=[reply('not json'), reply('still not json'), reply(json.dumps(ANSWER))])
+        model = ChatModel(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+                          'test', 'json')
+        result = await run_once('司母戊鼎有多重？', model, ToolContext(1, source=LEGACY_PUBLIC_SOURCE), AsyncMock())
+        self.assertEqual(result['claims'], ANSWER['claims'])
+        self.assertEqual(create.await_count, 3)
 
     async def test_overlong_answer_and_correction_limit(self):
         model = FakeModel(CALL)

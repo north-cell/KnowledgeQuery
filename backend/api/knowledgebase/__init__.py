@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, File, UploadFile, HTTPException, Respons
 from pydantic import BaseModel, ConfigDict, Field
 from core.auth.jwt import get_current_user
 from core.rag.documents import DocumentError, parse_document
+from core.rag.public import PUBLIC_SOURCE, LEGACY_PUBLIC_SOURCE, parse_public
 from services.knowledgebase import knowledge, MAX_BYTES
 
 router = APIRouter()
@@ -35,8 +36,7 @@ async def upload(kid: str, file: UploadFile = File(...), user=Depends(get_curren
         data = await file.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             raise DocumentError('file_too_large', 413)
-        if kid == 'public' and file.filename == '故宫国博.txt':
-            from core.rag.public import parse_public
+        if kid == 'public' and file.filename in (PUBLIC_SOURCE.name, LEGACY_PUBLIC_SOURCE.name):
             source = parse_public(file.filename, data)
         else:
             source = await asyncio.to_thread(parse_document, file.filename, data)

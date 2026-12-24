@@ -22,7 +22,7 @@ flowchart LR
     API --> LLM["OpenAI 兼容模型服务"]
 ```
 
-目前的 RAG 支持 BM25、向量检索、RRF 混合检索、可选 CrossEncoder 重排，以及复合问题拆分。项目随附的公开样本包括国博知识库的 100 个文档片段，以及 `british-museum.csv` 中的 1421 条馆藏记录。MySQL 用户和聊天记录、完整 Neo4j 数据库、已有向量索引与本地模型文件均由各部署环境独立建立。
+目前的 RAG 支持 BM25、向量检索、RRF 混合检索、可选 CrossEncoder 重排，以及复合问题拆分。项目随附的公开资料包括国博初始语料的 923 个文档片段，以及 `british-museum.csv` 中的 1421 条馆藏记录。MySQL 用户和聊天记录、完整 Neo4j 数据库、已有向量索引与本地模型文件均由各部署环境独立建立。
 
 ## 2. 在新电脑上部署
 
@@ -84,7 +84,9 @@ python -c "import secrets; print(secrets.token_hex(32))"
 | `AIHUBMIX_MODEL` | 模型标识，当前前端普通问答、知识库问答及图谱问答的选择项为 `deepseek-flash` |
 | `MILVUS_HOST` / `MILVUS_PORT` | 默认 `127.0.0.1:19530` |
 | `RAG_MILVUS_URI` | 默认留空，表示连接 Docker 中的 Milvus Standalone |
-| `RAG_COLLECTION` | M2 集合 `knowledgequery_m2_minilm_cosine_v1`，由主项目创建 |
+| `RAG_COLLECTION` | 国博 BGE 集合 `knowledgequery_nmc_bge_base_zh_v15_cosine_v1`，由主项目创建 |
+| `RAG_EMBEDDING_MODEL` / `RAG_EMBEDDING_DIMENSION` | BGE 中文模型或本地模型路径，768 维 |
+| `RAG_QUERY_PREFIX` / `RAG_INDEX_TYPE` | 检索问题的模型指令前缀，使用 FLAT 精确向量检索 |
 | `NEO4J_URI` / `NEO4J_USERNAME` | 默认 `bolt://127.0.0.1:7687` / `neo4j` |
 | `NEO4J_PASSWORD` | 自己生成的 Neo4j 密码，至少 8 个字符 |
 
@@ -154,10 +156,10 @@ python3.12 -m venv venv
 .\venv\Scripts\python.exe -m core.databases.migrate_agent
 ```
 
-向量化使用本地 multilingual MiniLM 模型，首次运行时需要下载。若采用默认的 `RAG_BUILD_DENSE=true`，先执行：
+向量化使用本地 `BAAI/bge-base-zh-v1.5` 模型，首次运行时需要下载。若采用默认的 `RAG_BUILD_DENSE=true`，先执行：
 
 ```powershell
-.\venv\Scripts\python.exe -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')"
+.\venv\Scripts\python.exe -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-base-zh-v1.5')"
 ```
 
 模型默认缓存于当前用户的 Hugging Face 缓存目录。后端入库时使用本地缓存，因此首次下载必须完成。若网络暂时无法下载，可先设置 `RAG_BUILD_DENSE=false` 和 `RETRIEVER_MODE=lexical`，使用关键词模式即可体验；后续下载模型并恢复 true，再运行入库命令构建向量。
@@ -166,10 +168,10 @@ python3.12 -m venv venv
 
 ```powershell
 .\venv\Scripts\python.exe -m services.knowledgebase.ingest --dry-run
-.\venv\Scripts\python.exe -m services.knowledgebase.ingest
+.\venv\Scripts\python.exe -m services.knowledgebase.ingest --rebuild-dense
 ```
 
-预计得到 100 个片段，状态为 `ready`。使用向量入库时会看到 `dense_ready=True`。重复导入同一文件会跳过已存在的有效版本，无需单独启动 RAG Demo 或手动创建 Milvus 集合。
+默认导入 `backend/resources/knowledgebase/中国国家博物馆_RAG初始语料.txt`，按 `【类别】标题` 切分为 923 个片段，每个片段保留正文和来源元数据。导入成功后替换旧公共测试文档 `故宫国博.txt`。`--rebuild-dense` 同时补建当前集合中其他已就绪文档的缺失向量。正式入库后的状态为 `ready`，使用向量入库时会看到 `dense_ready=True`。更换 Embedding 模型时使用新的集合名称和对应的向量维度，并重新执行入库命令。
 
 ### 2.6 初始化 Neo4j 样例知识图谱
 
@@ -274,7 +276,7 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 .\venv\Scripts\python.exe test/rag_recall/compare.py --mode hybrid --rerank-model data/reranker_mmarco
 ```
 
-实验输出位于本地 `backend/reports/`。在当前 30 道开发题中，优化 BM25 的证据找齐率为 30/30，因此默认采用关键词检索；混合检索与重排序可继续用于后续实验。开发集表现不代表独立测试集的准确率。
+上面的命令沿用旧 100 条样本及其 30 道开发题。新国博语料评测使用 `--source resources/knowledgebase/中国国家博物馆_RAG初始语料.txt --cases test/rag_recall/nmc_cases.json`，并为 BGE 增加 `--embedding-model BAAI/bge-base-zh-v1.5 --dimension 768 --query-prefix '为这个句子生成表示以用于检索相关文章：' --index-type FLAT --candidate-k 20 --rerank-k 20`。`--mode` 可重复指定以共用实验集合，`--reuse-index` 可复用已经核验的实验向量。实验输出位于本地 `backend/reports/`。新语料默认采用混合检索，重排序可按需求启用。开发集表现不代表真实用户问题的准确率。
 
 ## 5. 常用检查和故障排查
 
@@ -327,6 +329,7 @@ KnowledgeQuery/
 │   ├── api/                        # FastAPI 路由
 │   ├── core/                       # 数据库、认证、模型、Agent 和检索实现
 │   ├── services/                   # 业务逻辑和知识库入库服务
+│   ├── resources/knowledgebase/    # 公共知识库初始语料
 │   ├── test/                       # 单测及 RAG、知识图谱实验
 │   ├── integration/                # 数据库集成测试
 │   ├── main.py
@@ -337,7 +340,7 @@ KnowledgeQuery/
 │   ├── package.json
 │   └── package-lock.json
 ├── algorithm/
-│   ├── Demo_RAG_v2/                # 历史 RAG 实验和国博样本
+│   ├── Demo_RAG_v2/                # 历史 RAG 实验和旧评测样本
 │   └── Demo_Graph_v2/              # 历史知识图谱实验
 └── british-museum.csv               # 大英博物馆样例数据
 ```

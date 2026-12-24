@@ -31,7 +31,13 @@ def _validate_call(raw):
 
 async def run_once(content, model, context, emit):
     messages = [{'role': 'user', 'content': content}]
-    call = await _generate(model.decide, messages, TOOLS, _validate_call, context, 'invalid_decision')
+    try:
+        call = await _generate(model.decide, messages, TOOLS, _validate_call, context, 'invalid_decision')
+    except AgentError as exc:
+        fallback = getattr(model, 'fallback_decision', None)
+        if exc.code != 'invalid_decision' or fallback is None or not content.strip():
+            raise
+        call = _validate_call(fallback(content))
     await emit('decision.finished', {'name': call.name})
     response = dict(claims=[], gaps=[], evidence=[], decision_mode=model.decision_mode)
     if call.name != 'search_docs':

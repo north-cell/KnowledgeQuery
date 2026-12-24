@@ -17,6 +17,7 @@ class Section:
 
 
 def parse_sections(text):
+    """Keep each titled entry intact, including paragraphs within its body."""
     lines = text.splitlines()
     starts = [i for i, line in enumerate(lines) if re.match(r'^【[^】]+】', line)]
     if not starts:
@@ -30,7 +31,8 @@ def parse_sections(text):
         if title in sections:
             raise ValueError(f'Duplicate section title: {title}')
         raw = '\n'.join(lines[start:end]).strip()
-        content, _, source = raw.partition('来源：')
+        # Only a source line ends the body. Mentions of 来源： in prose are content.
+        content, _, source = raw.partition('\n来源：')
         body = content.partition('\n')[2].strip()
         urls = tuple(re.findall(r'https?://[^\s，。；、）]+', source))
         locator = f'L{start + 1}-L{start + len(content.rstrip().splitlines())}'
