@@ -35,6 +35,8 @@ def numbered(evidence):
 
 def sanitize_graph_snapshot(cypher, preview, max_bytes=65536):
     """Bound the UTF-8 size of the whole snapshot including query and metadata."""
+    from core.llm.rag.knowledge_graph import is_trusted_image_url
+
     result = dict(nodes=[], relationships=[], rows=[], truncated=bool(preview.get('truncated')))
     graph = dict(cypher=cypher[:2000], result=result)
 
@@ -42,6 +44,7 @@ def sanitize_graph_snapshot(cypher, preview, max_bytes=65536):
         if isinstance(value, dict):
             return {k: clean(v) for k, v in value.items()
                     if k not in ('source_key', 'source_row')
+                    and (k != 'img_url' or is_trusted_image_url(v))
                     and not (isinstance(v, str) and 'github.com' in v.lower())}
         if isinstance(value, list):
             return [clean(v) for v in value]
@@ -95,7 +98,7 @@ def official_page(value):
 FACT_NAMES = {
     'name': '名称', 'museum_name': '馆名', 'dynasty': '年代', 'type': '类别', 'size': '尺寸',
     'material_name': '材质', 'matrials': '材质', 'author': '作者', 'description': '描述',
-    'location': '地点', 'established_year': '建馆时间', 'total_count': '匹配总数',
+    'location': '地点', 'established_year': '建馆时间', 'entry_time': '入藏时间', 'total_count': '匹配总数',
 }
 
 
@@ -121,7 +124,7 @@ def build_graph_evidence(preview, start_ref=1, max_items=8):
         if node_id in seen:
             continue
         seen.add(node_id)
-        props = {k: v for k, v in props.items() if v is not None and k not in ('source_key', 'source_row')
+        props = {k: v for k, v in props.items() if v is not None and k not in ('source_key', 'source_row', 'img_url')
                  and not re.search(r'github\.com|source_key|source_row', str(v), re.I)}
         title = props.get('name') or props.get('museum_name') or '图谱查询结果'
         museum = props.get('museum_name') or locations.get(node_id) or props.get('museum')
@@ -129,7 +132,7 @@ def build_graph_evidence(preview, start_ref=1, max_items=8):
         facts = {'馆藏': locations.get(node_id), '匹配总数': total}
         for key in ('name', 'museum_name', 'dynasty', 'type', 'size', 'material_name', 'matrials', 'author', *props):
             value = props.get(key)
-            if value is not None and 'url' not in key.lower() and not str(value).startswith('http'):
+            if value is not None and 'url' not in key.lower() and not re.search(r'https?://|img_url', str(value), re.I):
                 facts.setdefault(FACT_NAMES.get(key, key), value)
         excerpt = '；'.join(f'{k}：{v}' for k, v in facts.items() if v is not None)
         evidence.append(dict(ref=str(start_ref + len(evidence)), source_type='knowledge_graph',

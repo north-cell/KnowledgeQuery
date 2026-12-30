@@ -137,7 +137,10 @@ async def search_graph(query, trace):
         graph = KnowledgeGraph()
         try:
             rows = await asyncio.wait_for(graph.execute_query(cypher), 25)
-            result = sanitize_graph_snapshot(cypher, query_preview(rows))['result']
+            preview = query_preview(rows)
+            if preview['nodes']:
+                preview = await graph.enrich_preview_images(preview)
+            result = sanitize_graph_snapshot(cypher, preview)['result']
         finally:
             await graph.close()
     except UnsafeCypher:

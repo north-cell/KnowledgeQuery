@@ -1,7 +1,7 @@
 <template>
   <GuideChat v-if="sessionType === 4" :key="currentSessionId" :sid="currentSessionId" :collapsed="sidebarCollapsed"
     @updated="emit('messages-updated')" />
-  <div v-else class="main-content" :class="{ 'content-expanded': sidebarCollapsed }">
+  <div v-else class="main-content" :class="{ 'content-expanded': sidebarCollapsed, 'with-drawer':selectedRun }">
     <header class="mode-title" :class="{collapsed:sidebarCollapsed}">
       {{ modeNames[sessionType] }}
       <div v-if="isGuest" class="quota">
@@ -41,10 +41,13 @@
                 <span></span>
                 <span></span>
               </div>
-              <div v-else class="message-text">
-                <div v-if="pendingStatus(message.status)" class="streaming-indicator">正在整理回答</div>
+              <div class="message-text">
+                <div v-if="pendingStatus(message.status) && message.content" class="streaming-indicator">正在整理回答</div>
                 <MarkdownAnswer :text="message.content" :evidence="message.evidence ?? message.evidenceSummary"
                   @cite-click="(ref, button) => openDrawer(message, 'evidence', button, ref)" />
+                <InlineGraphCard v-if="hasInlineGraph(message,isGuest)" :key="message.run_id"
+                  :ref="el => registerCard(message.run_id,el)" :message="message" :guest="isGuest"
+                  :asking-disabled="loading" @ask="sendMessage" @return="selectedRun=null" />
                 <RunTimeline v-if="message.run_id && !pendingStatus(message.status)" :run="message"
                   :mode="sessionType" @open="showExecution" />
                 <div v-if="recommendations(message,sessionType).length" class="recommendations">
@@ -88,6 +91,7 @@
   <ExecutionDrawer v-if="sessionType!==4 && selectedRun" :key="selectedRun.run_id"
     :rid="selectedRun.run_id" :message="selectedRun" :request="drawerRequest" :guest="isGuest"
     :localRun="selectedRun.localRun" :localEvents="selectedRun.localEvents"
+    :asking-disabled="loading" @ask="sendMessage" @graph="revealGraph"
     @stop="stopGenerating" @close="closeExecution" />
 </template>
 
@@ -112,6 +116,8 @@ import { newGuestSession, nameGuestSession, questionTitle, saveGuestMessages, re
 import { Document } from '@element-plus/icons-vue'
 
 import MarkdownAnswer from './MarkdownAnswer.vue'
+import InlineGraphCard from './InlineGraphCard.vue'
+import {graphCache, hasInlineGraph} from '../../stores/graphCache'
 
 const props = defineProps({
   currentSessionId: {
@@ -166,6 +172,27 @@ const chatMessages = reactive([])
 // 添加 abortController 用于终止请求
 const abortController = ref(null)
 const selectedRun = ref(null)
+const cards = new Map()
+function registerCard(id, el) {
+  if (el) cards.set(id, el)
+  else cards.delete(id)
+}
+function revealGraph(node) {
+  const card = cards.get(selectedRun.value?.run_id)
+  if (!card) return
+  selectedRun.value = null
+  nextTick(() => card.reveal(node))
+}
+function receiveGraph(message, graph) {
+  if (!graph) return
+  const first = !message.localGraph?.result?.nodes?.length
+  message.localGraph = graph
+  graphCache.seedGraph(message.run_id, graph)
+  if (first && graph.result?.nodes?.length) {
+    graphCache.expand(message.run_id)
+    nextTick(scrollToBottom)
+  }
+}
 let executionTrigger, citationContainer
 const pendingStatus = status => ['queued','running'].includes(status)
 const drawerRequest = ref({})
@@ -184,11 +211,12 @@ function closeExecution() {
   nextTick(() => {
     const target = executionTrigger?.isConnected ? executionTrigger :
       citationContainer?.querySelector('[data-cite="' + drawerRequest.value.highlightRef + '"]')
-    target?.focus()
+    target?.focus({preventScroll:true})
   })
 }
 watch(()=>props.currentSessionId,(sid)=>{
   if (sid === creatingId) return
+  graphCache.clearCache()
   sourceMode.value = 'auto'
   personalId.value = ''
   kbId.value = 'public'
@@ -199,6 +227,7 @@ watch(()=>props.currentSessionId,(sid)=>{
   loading.value = false
 },{flush:'sync'})
 onUnmounted(() => {
+  graphCache.clearCache()
   if (abortController.value && chatMessages.at(-1)?.localEvents) stopGenerating()
   else abortController.value?.abort()
 })
@@ -264,7 +293,7 @@ async function followTrace(message, sid, controller, response = null) {
           if (event.type === 'evidence.ready') message.evidence = p.evidence
           if (event.type === 'tool.finished' && p.name === 'cypher.generate') message.cypher = p.cypher
           if (event.type === 'tool.finished' && p.name === 'neo4j.query' && p.status === 'ok' && p.result) {
-            message.localGraph = {cypher:p.cypher || message.cypher, result:p.result}
+            receiveGraph(message, {cypher:p.cypher || message.cypher, result:p.result})
           }
           if (event.type === 'answer.delta') {
             message.content += event.payload.text
@@ -285,11 +314,12 @@ async function followTrace(message, sid, controller, response = null) {
         }
       }
       if (message.localEvents) throw new Error('游客连接已中断')
-      const {data} = await agentApi.detail(message.run_id)
+      const data = await graphCache.loadDetail(message.run_id)
       if (controller.signal.aborted || sid !== props.currentSessionId) return
       if (!pendingStatus(data.status)) {
         Object.assign(message,{status:data.status,error_code:data.error_code,closed:true})
-        Object.assign(message, {usage:data.usage, evidence:data.evidence, localGraph:data.graph})
+        Object.assign(message, {usage:data.usage, evidence:data.evidence})
+        receiveGraph(message, data.graph)
         restoreUsage(message, data.usage)
         if (data.content != null) message.content = data.content
         return
@@ -336,8 +366,8 @@ const stopGenerating = async () => {
   abortController.value?.abort()
 }
 
-const sendMessage = async () => {
-  const content = userInput.value.trim()
+const sendMessage = async (overrideText, opts = {}) => {
+  const content = (overrideText ?? userInput.value).trim()
   if (!content || loading.value) return
   const guest = isGuest.value
   if (guest && Array.from(content).length > 800) return ElMessage.warning('游客提问请控制在 800 字以内')
@@ -346,6 +376,13 @@ const sendMessage = async () => {
     return
   }
   const smart = props.sessionType === 5
+  if (opts.preferSource === 'overseas_kg') {
+    selectedRun.value = null
+    if (smart && ['personal_kb','public_kb'].includes(sourceMode.value)) {
+      selectSource('overseas_kg')
+      ElMessage.info('已切换至海外图谱，继续追问馆藏')
+    }
+  }
   const personal = smart && sourceMode.value === 'personal_kb'
   if (personal && (guest || fetching.value || !personalId.value || !kbConsent.value)) {
     ElMessage.warning(!personalId.value ? '请先选择个人知识库' : '请确认个人资料发送授权')
@@ -386,7 +423,7 @@ const sendMessage = async () => {
     sid, seq:0, status:'queued', localEvents:[],
     localRun:{question:content, session_type:props.sessionType, session_id:sid, status:'running'},
   })
-  userInput.value = ''
+  if (!overrideText) userInput.value = ''
   await nextTick()
   scrollToBottom()
 
@@ -474,7 +511,7 @@ const loadMessages = (messages) => {
   if (!messages?.length) return
   if (isGuest.value) {
     chatMessages.push(...messages)
-    nextTick(scrollToBottom)
+    nextTick(restoreLatestGraph)
     return
   }
   const answered = new Set(messages.filter(msg=>!msg.is_user && msg.run_id).map(msg=>msg.run_id))
@@ -490,7 +527,7 @@ const loadMessages = (messages) => {
       if (pendingStatus(msg.status)) pending = chatMessages.at(-1)
     }
   }
-  nextTick(scrollToBottom)
+  nextTick(restoreLatestGraph)
   if (pending) {
     const sid = props.currentSessionId
     const controller = new AbortController()
@@ -505,6 +542,12 @@ const loadMessages = (messages) => {
       }
     })
   }
+}
+
+function restoreLatestGraph() {
+  const latest = chatMessages.findLast(m => hasInlineGraph(m,isGuest.value) && (!isGuest.value || m.localGraph))
+  if (latest) graphCache.expand(latest.run_id)
+  nextTick(scrollToBottom)
 }
 
 // 暴露方法给父组件
@@ -523,6 +566,7 @@ watch(() => chatMessages.length, () => {
 
 <style scoped>
 .main-content {display:flex;flex:1;min-width:0;flex-direction:column;color:#34271f}
+.with-drawer {--graph-height:310px}
 .chat-content {flex:1;min-height:0;overflow:auto}
 .welcome,.message-list,.chat-input-area {width:min(760px,calc(100% - 36px));margin:auto}
 .welcome {padding:clamp(20px,6vh,80px) 0 36px}

@@ -35,3 +35,32 @@ export function trusted(value) {
         'harvardartmuseums.org', 'www.harvardartmuseums.org'].includes(url.host)
   } catch { return false }
 }
+
+const imageHosts = new Set(['media.britishmuseum.org', 'media.artmuseum.princeton.edu', 'nrs.hvrd.art'])
+
+export function trustedImage(value) {
+  if (typeof value !== 'string' || value.length > 400 || /[\s\\]/.test(value) ||
+      !/^https:\/\/[^/@?#]+(?:[/?#]|$)/i.test(value)) return false
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password && url.port !== '0' &&
+      imageHosts.has(url.hostname)
+  } catch { return false }
+}
+
+export function parseMuseumName(raw) {
+  const text = String(raw ?? '').trim()
+  const match = text.match(/^(.+?)\s*[(（](.+)[)）]$/)
+  return match ? {name:match[1].trim(), subtitle:match[2].trim()} : {name:text, subtitle:''}
+}
+
+const museums = [
+  [/大英博物馆|British Museum/i, 'https://www.britishmuseum.org/'],
+  [/普林斯顿|Princeton/i, 'https://artmuseum.princeton.edu/'],
+  [/哈佛|Harvard/i, 'https://harvardartmuseums.org/'],
+]
+
+export function museumOfficialUrl(raw) {
+  const url = museums.find(([pattern]) => pattern.test(raw))?.[1]
+  return trusted(url) ? url : ''
+}

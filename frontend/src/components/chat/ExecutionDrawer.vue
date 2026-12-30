@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
+import { graphCache as cache } from '../../stores/graphCache'
 import { agentApi } from '../../services/api'
 import { accept, frames, trusted } from '../../services/stream'
 import { badge, recordStep, restoreUsage, sourceLabels } from '../../services/routing'
@@ -8,8 +9,8 @@ import EvidenceList from './EvidenceList.vue'
 import GraphResult from './GraphResult.vue'
 
 const props = defineProps({rid:{type:String,required:true},standalone:Boolean,localRun:Object,localEvents:Array,
-  message:Object, request:Object, guest:Boolean})
-const emit = defineEmits(['close','stop'])
+  message:Object, request:Object, guest:Boolean, askingDisabled:Boolean})
+const emit = defineEmits(['close','stop','graph','ask'])
 const controller = new AbortController()
 const { signal } = controller
 const remoteRun = ref({})
@@ -22,16 +23,34 @@ const lightweight = computed(() => props.guest && !props.localEvents)
 const evidence = computed(() => run.value.evidence?.length ? run.value.evidence :
   props.message?.evidence ?? props.message?.evidenceSummary ??
   events.value.find(e => e.type === 'evidence.ready')?.payload.evidence ?? [])
-const graph = computed(() => run.value.graph || props.message?.localGraph)
+const graph = computed(() => {
+  const snapshot = cache.entries.get(props.rid)?.graph || run.value.graph || props.message?.localGraph
+  if (snapshot) return snapshot
+  const event = events.value.find(e => e.type==='tool.finished' &&
+    e.payload.name==='neo4j.query' && e.payload.result?.nodes?.length)
+  return event && {result:event.payload.result}
+})
 const hasGraph = computed(() => graph.value || props.message?.usage?.has_graph || props.message?.hasGraph)
 function selectTab(name, node = '') {
   focusNode.value = node
   tab.value = name
 }
 watch(() => props.request, request => selectTab(request.initialTab))
+function syncTab(name) {
+  if (name === 'graph') cache.drawerGraphRunId.value = props.rid
+  else if (cache.drawerGraphRunId.value === props.rid) cache.drawerGraphRunId.value = null
+}
 watch(tab, name => {
-  if (name === 'trace' && !props.guest && !expired.value && !events.value.length) follow()
-})
+  syncTab(name)
+  if (props.guest) return
+  if (name === 'trace' && !expired.value && !events.value.length) follow()
+  if (name === 'evidence' && !evidence.value.length) follow()
+  if (name === 'graph' && !graph.value) follow()
+}, {flush:'sync'})
+function showNode(node) {
+  if (props.standalone) selectTab('graph',node)
+  else emit('graph',node)
+}
 const error = ref('')
 const expired = ref(false)
 const stopping = ref(false)
@@ -59,11 +78,16 @@ const clock = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',s
 const time = at => at && Number.isFinite(Date.parse(at)) ? clock.format(new Date(at)) : '—'
 
 function close() { emit('close',run.value.session_id) }
-function escape(event) { if (event.key === 'Escape') close() }
+function escape(event) { if (event.key === 'Escape' && !document.querySelector('dialog[open]')) close() }
+syncTab(tab.value)
 onMounted(()=>{
   closeButton.value?.focus()
   window.addEventListener('keydown',escape)
-  if (!props.guest) follow()
+  if (!props.guest && !(tab.value==='graph' && graph.value)) follow()
+})
+onBeforeUnmount(() => {
+  syncTab(null)
+  if (props.standalone) cache.clearCache()
 })
 onUnmounted(()=>{
   controller.abort()
@@ -71,7 +95,7 @@ onUnmounted(()=>{
 })
 
 async function refresh() {
-  const {data} = await agentApi.detail(props.rid)
+  const data = await cache.loadDetail(props.rid)
   if (signal.aborted) return
   cursor.sid = data.session_id
   remoteRun.value = data
@@ -158,18 +182,19 @@ async function stop() {
       <p v-if="error" role="alert" class="error">{{ error }} <button v-if="!following" class="action" @click="follow">重新连接</button></p>
       <template v-if="tab==='evidence'">
         <EvidenceList v-if="evidence.length" :items="evidence" :answer="run.content || message?.content"
-          :request="request" :has-graph="!!graph" @graph="selectTab('graph',$event)" />
+          :request="request" :has-graph="!!graph?.result?.nodes?.length" @graph="showNode" />
         <p v-else class="notice">{{following ? '正在读取依据…' : '本次回答暂无可核验的检索资料。'}}</p>
       </template>
       <template v-else-if="tab==='graph'">
         <template v-if="graph">
           <p v-if="graph.result.truncated" class="archive">已精简展示，原始结果共 {{graph.result.node_count}} 个节点、{{graph.result.relationship_count}} 条关系、{{graph.result.row_count}} 条记录。</p>
-          <GraphResult :result="graph.result" :focus-node="focusNode"/>
+          <GraphResult v-if="cache.fullscreenRunId.value!==rid" :result="graph.result" :focus-node="focusNode"
+            :asking-disabled="askingDisabled" :readonly="standalone" @ask="(q,opts)=>emit('ask',q,opts)" />
           <details v-if="graph.cypher" class="tool-result">
             <summary>Cypher 查询语句</summary><pre>{{graph.cypher}}</pre>
           </details>
         </template>
-        <p v-else class="notice">{{lightweight ? '刷新后无法恢复本次交互图谱。' : '正在读取图谱…'}}</p>
+        <p v-else-if="!error" class="notice">{{lightweight ? '刷新后无法恢复本次交互图谱。' : done ? '本次没有可展示的图谱。' : '正在读取图谱…'}}</p>
       </template>
       <template v-else-if="!lightweight">
         <p v-if="expired" class="archive">详细过程时间线超过 24 小时已自动归档，路由与改写摘要、溯源依据及图谱已永久保留。</p>
@@ -219,7 +244,6 @@ async function stop() {
                 <summary>Cypher 查询语句</summary>
                 <pre>{{event.payload.cypher}}</pre>
               </details>
-              <GraphResult v-if="!hasGraph && event.type==='tool.finished' && event.payload.result" class="tool-result" :result="event.payload.result"/>
             </div>
           </li>
         </ol>

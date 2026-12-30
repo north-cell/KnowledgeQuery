@@ -256,7 +256,9 @@ class AiHubMixLLM:
                     # 执行查询 - 可能是阻塞操作，但KnowledgeGraph类已经使用异步实现
                     results = await asyncio.wait_for(kg.execute_query(cypher_query), timeout=25.0)
                     preview = query_preview(results)
-                    if results:
+                    if preview['nodes']:
+                        preview = await kg.enrich_preview_images(preview)
+                    if results or preview['nodes']:
                         preview = sanitize_graph_snapshot(cypher_query, preview)['result']
                     await report(trace, 'tool.finished', name='neo4j.query',
                                  status='ok' if results else 'empty', hits=len(results or []),

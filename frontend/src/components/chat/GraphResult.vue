@@ -1,62 +1,68 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import cytoscape from 'cytoscape'
+import RelicArchiveCard from './RelicArchiveCard.vue'
+import {imageUrl, isKind, nodeName} from '../../services/relic'
+import {graphCache} from '../../stores/graphCache'
 
-const props = defineProps({ focusNode:String, result: {type:Object, required:true} })
+const props = defineProps({
+  focusNode:String, result:{type:Object, required:true}, mode:{type:String, default:'drawer'},
+  interactionLocked:Boolean, askingDisabled:Boolean, readonly:Boolean
+})
+const emit = defineEmits(['ask','select'])
 const nodes = computed(() => props.result.nodes || [])
 const relationships = computed(() => props.result.relationships || [])
-const rows = computed(() => props.result.rows || [])
-const selection = ref(props.focusNode ? 'node:' + props.focusNode : '')
+const selection = ref('')
+const selected = computed(() => nodes.value.find(node => node.id === selection.value))
+const relics = computed(() => nodes.value.filter(node => isKind(node,'CulturalRelic')))
 const host = ref(null)
-let graph
-let observer
+const panel = ref(null)
+const embedded = computed(() => props.mode === 'embedded')
+const locked = computed(() => embedded.value && props.interactionLocked)
+const touchZoom = computed(() => !embedded.value || (!locked.value && graphCache.mobile.value))
+let graph, observer
 let autoFit = true
 let nodesMoved = false
 
 const typeStyles = {
-  CulturalRelic: {name:'文物', fill:'#ead6ad', border:'#ab824c'},
-  Museum: {name:'博物馆', fill:'#d5e5dc', border:'#668b79'},
-  Image: {name:'图片', fill:'#ead4d1', border:'#aa7770'}
+  CulturalRelic: {name:'文物', fill:'#f5ebd4', border:'#b38748'},
+  Museum: {name:'博物馆', fill:'#dce9e2', border:'#557a68'},
+  Image: {name:'影像', fill:'#f2deda', border:'#aa5a4d'}
 }
-const kind = node => node.labels?.find(value => Object.hasOwn(typeStyles,value)) || node.labels?.[0] || '节点'
-const colors = type => Object.hasOwn(typeStyles,type) ? typeStyles[type] : {name:type, fill:'#e4dfd4', border:'#948878'}
-const label = node => String(node?.properties?.name || node?.properties?.museum_name || node?.properties?.description || node?.labels?.join(' / ') || node?.id || '')
-function short(value, limit=24) {
-  const characters = Array.from(String(value))
-  return characters.length > limit ? characters.slice(0, limit-1).join('') + '…' : String(value)
+const kind = node => node.labels?.find(value => Object.hasOwn(typeStyles,value)) || 'CulturalRelic'
+const legend = computed(() => [...new Set(nodes.value.map(kind))].map(key => typeStyles[key]))
+const hasPictures = computed(() => nodes.value.some(node => isKind(node,'CulturalRelic') && imageUrl(props.result,node)))
+function caption(node) {
+  if (isKind(node,'Image')) return '藏品影像'
+  const chars = Array.from(nodeName(node))
+  return chars.length > 16 ? chars.slice(0,15).join('') + '…' : chars.join('')
 }
-const nodeById = computed(() => new Map(nodes.value.map(node => [node.id, node])))
-const legend = computed(() => [...new Set(nodes.value.map(kind))].map(colors))
-const nameCounts = computed(() => {
-  const counts = new Map()
-  for (const node of nodes.value) counts.set(label(node), (counts.get(label(node)) || 0) + 1)
-  return counts
-})
-const optionLabel = node => nameCounts.value.get(label(node)) > 1 ? `${label(node)} · ${node.id}` : label(node)
-const nodeId = id => 'node:' + id
-const relationshipId = id => 'rel:' + id
 const elements = computed(() => [
-  ...nodes.value.map(node => ({group:'nodes', data:{
-    id:nodeId(node.id), caption:short(label(node)), ...colors(kind(node))
-  }})),
-  ...relationships.value.filter(rel => nodeById.value.has(rel.source) && nodeById.value.has(rel.target))
-    .map(rel => ({group:'edges', data:{
-      id:relationshipId(rel.id), source:nodeId(rel.source), target:nodeId(rel.target), caption:rel.type
-    }}))
+  ...nodes.value.map(node => ({group:'nodes',
+    classes:kind(node) + (imageUrl(props.result,node) ? ' pictured' : ''),
+    data:{id:'node:' + node.id, key:node.id, caption:caption(node), ...typeStyles[kind(node)]}
+  })),
+  ...relationships.value.map(rel => ({group:'edges', data:{
+    id:'rel:' + rel.id, source:'node:' + rel.source, target:'node:' + rel.target,
+    caption:rel.type === 'HAS_IMAGE' ? '馆藏影像' : rel.type
+  }}))
 ])
-const selected = computed(() => {
-  if (selection.value.startsWith('rel:')) return relationships.value.find(rel => selection.value === relationshipId(rel.id))
-  return nodes.value.find(node => selection.value === nodeId(node.id))
-})
 
 const graphStyles = [
   {selector:'node', style:{
-    width:88, height:88, shape:'ellipse', 'background-color':'data(fill)',
-    'border-color':'data(border)', 'border-width':1.5, label:'data(caption)',
+    width:92, height:92, shape:'ellipse', 'background-color':'data(fill)',
+    'border-color':'data(border)', 'border-width':1.8, label:'data(caption)',
     'text-valign':'center', 'text-halign':'center', 'text-wrap':'wrap',
-    'text-max-width':'74px', 'text-overflow-wrap':'anywhere',
-    'font-family':'Microsoft YaHei, PingFang SC, sans-serif', 'font-size':13, color:'#3e352b'
+    'text-max-width':'78px', 'text-overflow-wrap':'anywhere',
+    'font-family':'Microsoft YaHei, PingFang SC, sans-serif', 'font-size':13, 'line-height':1.24, color:'#3e352b',
+    'underlay-shape':'ellipse'
   }},
+  {selector:'node.Museum', style:{shape:'round-rectangle',width:118,height:58,'border-width':2,
+    'text-max-width':'104px','underlay-shape':'round-rectangle'}},
+  {selector:'node.Image', style:{width:72,height:72}},
+  {selector:'node.CulturalRelic.pictured', style:{'border-style':'double','border-width':4,
+    'underlay-color':'#c99e52','underlay-opacity':0.16,'underlay-padding':4}},
+  {selector:'.dim', style:{opacity:0.35}},
   {selector:'edge', style:{
     width:1.8, 'curve-style':'bezier', 'line-color':'#99866c',
     'target-arrow-shape':'triangle', 'target-arrow-color':'#99866c', 'arrow-scale':0.9,
@@ -66,15 +72,15 @@ const graphStyles = [
     'text-background-color':'#fffcf5', 'text-background-opacity':1,
     'text-background-padding':'3px', 'text-background-shape':'roundrectangle'
   }},
-  {selector:'node.inspected', style:{'border-color':'#942e25','border-width':3,'underlay-color':'#c3936a','underlay-opacity':0.22,'underlay-padding':6}},
-  {selector:'edge.inspected', style:{'line-color':'#942e25','target-arrow-color':'#942e25',width:3,color:'#942e25'}}
+  {selector:'node.inspected', style:{'border-style':'solid','border-color':'#942e25','border-width':3,'underlay-color':'#c3936a','underlay-opacity':0.22,'underlay-padding':6}},
 ]
 
 function fitGraph() {
   if (!graph || !graph.elements().length || !graph.width() || !graph.height()) return
-  graph.fit(undefined, 24)
-  if (graph.zoom() > 1.25) {
-    graph.zoom({level:1.25, renderedPosition:{x:graph.width()/2, y:graph.height()/2}})
+  graph.fit(undefined, graph.width() < 400 ? 12 : 24)
+  const maximum = props.mode === 'fullscreen' ? 1.85 : 1.25
+  if (graph.zoom() > maximum) {
+    graph.zoom({level:maximum, renderedPosition:{x:graph.width()/2, y:graph.height()/2}})
   }
 }
 
@@ -110,6 +116,23 @@ function resetLayout() {
   if (!graph) return
   autoFit = true
   nodesMoved = false
+  // A single collection reads more clearly as a balanced fan than a force layout.
+  const museums = graph.nodes('.Museum')
+  const items = graph.nodes('.CulturalRelic')
+  if (museums.length === 1 && items.length >= 2 && items.length <= 4 &&
+      museums.neighborhood('node').length === items.length && items.length + 1 === graph.nodes().length) {
+    const wide = graph.width() > graph.height() * 1.3
+    const spacing = wide ? 156 : 108
+    const half = (items.length - 1) / 2
+    const horizontal = wide && items.length === 2
+    museums.position({x:0,y:horizontal ? 0 : 112})
+    items.positions((_,i) => ({
+      x:(i-half) * (horizontal ? 360 : spacing),
+      y:horizontal ? 0 : -82 + Math.abs(i-half)*34
+    }))
+    fitGraph()
+    return
+  }
   const layout = graph.layout(graph.edges().length ? {
     name:'cose', animate:false, fit:false, randomize:true, componentSpacing:100,
     nodeRepulsion:()=>12000, idealEdgeLength:()=>110, nodeOverlap:12, gravity:0.3, numIter:750
@@ -121,17 +144,50 @@ function resetLayout() {
   layout.run()
 }
 
-function syncSelection() {
+function selectNode(id, center = false) {
   if (!graph) return
+  const node = graph.getElementById('node:' + id)
+  selection.value = node.length ? id : ''
+  emit('select', selection.value)
   graph.batch(() => {
-    graph.elements('.inspected').removeClass('inspected')
-    if (selection.value) graph.getElementById(selection.value).addClass('inspected')
+    graph.elements().removeClass('inspected dim')
+    if (!node.length) return
+    graph.elements().difference(node.closedNeighborhood()).addClass('dim')
+    node.addClass('inspected')
   })
+  if (panel.value) panel.value.scrollTop = 0
+  graph.stop(true)
+  if (center && node.length) {
+    autoFit = false
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) graph.center(node)
+    else graph.animate({center:{eles:node}, duration:260})
+  }
+}
+
+// A transparent tap surface lets the browser own pan-y even over a draggable
+// node. Native clicks are cancelled on swipe and forwarded as Cytoscape taps.
+function tapLocked(event) {
+  const box = event.currentTarget.getBoundingClientRect()
+  const x = event.clientX - box.left, y = event.clientY - box.top
+  const node = graph.nodes().toArray().reverse().find(node => {
+    const b = node.renderedBoundingBox({includeLabels:false, includeOverlays:false})
+    return x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2
+  })
+  const target = node || graph
+  target.emit('tap')
+}
+
+function wheel(event) {
+  if (!embedded.value || touchZoom.value) return
+  event.stopPropagation()
+  if (!locked.value && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault()
+    zoomBy(event.deltaY < 0 ? 1.12 : 1/1.12)
+  }
 }
 
 function destroyGraph() {
   observer?.disconnect()
-  observer = undefined
   graph?.destroy()
   graph = undefined
 }
@@ -141,22 +197,33 @@ function initializeGraph() {
   if (!host.value || !nodes.value.length) return
   graph = cytoscape({
     container:host.value, elements:elements.value, style:graphStyles,
-    layout:{name:'preset'}, minZoom:0.15, maxZoom:3, boxSelectionEnabled:false, autounselectify:true
+    layout:{name:'preset'}, minZoom:0.15, maxZoom:3, boxSelectionEnabled:false, autounselectify:true,
+    userPanningEnabled:!locked.value, userZoomingEnabled:touchZoom.value
   })
-  graph.on('tap', 'node, edge', event => { selection.value = event.target.id() })
-  graph.on('tap', event => { if (event.target === graph) selection.value = '' })
-  graph.on('grab', 'node', event => { selection.value = event.target.id() })
+  graph.on('tap', 'node', event => {
+    selectNode(event.target.data('key'))
+    if (embedded.value && graphCache.mobile.value) nextTick(() => {
+      panel.value?.scrollIntoView({block:'nearest', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'})
+    })
+  })
+  graph.on('tap', event => { if (event.target === graph) selectNode('') })
   graph.on('drag', 'node', () => {
     autoFit = false
     nodesMoved = true
   })
   graph.on('dragpan scrollzoom pinchzoom', () => { autoFit = false })
-  if (!selected.value) selection.value = ''
-  syncSelection()
   resetLayout()
+  if (props.focusNode) selectNode(props.focusNode)
+  let wide = graph.width() > graph.height() * 1.3
   observer = new ResizeObserver(() => {
     graph?.resize()
     if (autoFit) {
+      const nowWide = graph.width() > graph.height() * 1.3
+      if (!nodesMoved && wide !== nowWide) {
+        wide = nowWide
+        resetLayout()
+        return
+      }
       if (!nodesMoved) orientLayout()
       fitGraph()
     }
@@ -165,75 +232,84 @@ function initializeGraph() {
 }
 
 watch([host, nodes, relationships], initializeGraph, {flush:'post'})
-watch(selection, syncSelection)
+watch(() => props.focusNode, id => selectNode(id, true))
+watch([locked,touchZoom], () => {
+  graph?.userPanningEnabled(!locked.value)
+  graph?.userZoomingEnabled(touchZoom.value)
+})
 onBeforeUnmount(destroyGraph)
-
-function display(value) {
-  return value !== null && typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)
-}
+defineExpose({selectNode})
 </script>
 
 <template>
-  <section class="graph-result">
-    <template v-if="nodes.length">
-      <div class="counts">{{result.node_count}} 个节点 · {{result.relationship_count}} 条关系</div>
-      <div v-if="nodes.length < result.node_count || relationships.length < result.relationship_count" class="counts">图谱预览展示前 {{nodes.length}} 个节点及 {{relationships.length}} 条关系</div>
+  <section v-if="nodes.length" class="graph-result" :class="mode">
+    <div class="workspace">
       <div class="graph-toolbar" aria-label="图谱操作">
-        <button type="button" aria-label="缩小图谱" title="缩小图谱" @click="zoomBy(0.8)">−</button>
-        <button type="button" aria-label="放大图谱" title="放大图谱" @click="zoomBy(1.25)">+</button>
-        <button type="button" @click="fitView">适应画布</button>
-        <button type="button" @click="resetLayout">重新布局</button>
+        <button aria-label="缩小图谱" @click="zoomBy(0.8)">−</button>
+        <button aria-label="放大图谱" @click="zoomBy(1.25)">+</button>
+        <button @click="fitView">适应画布</button>
+        <button @click="resetLayout">重新布局</button>
+        <slot name="actions"/>
       </div>
-      <div ref="host" class="canvas" tabindex="0" aria-label="Neo4j 交互式查询图谱，可拖动节点、平移及缩放"></div>
+      <div class="surface" @wheel.capture="wheel">
+        <div ref="host" class="canvas" aria-label="文物关系图谱"></div>
+        <div v-if="locked" class="tap-layer" @click="tapLocked"></div>
+      </div>
       <div class="graph-caption">
-        <div class="legend"><span v-for="item in legend" :key="item.name"><i :style="{background:item.fill,borderColor:item.border}"></i>{{item.name}}</span></div>
-        <small>拖动节点或空白处，滚轮缩放</small>
+        <div class="legend">
+          <span v-for="item in legend" :key="item.name"><i :style="{background:item.fill,borderColor:item.border}"></i>{{item.name}}</span>
+          <span v-if="hasPictures"><i class="ring"></i>含影像</span>
+        </div>
+        <span v-if="embedded && graphCache.mobile.value">{{locked ? '轻点查看档案' : '双指缩放'}}</span>
+        <span v-else>{{embedded ? '点选查看档案 · Ctrl / ⌘ + 滚轮缩放' : '点选查看档案 · 拖动平移'}}</span>
       </div>
-      <label class="inspect">查看实体或关系属性
-        <select v-model="selection">
-          <option value="">请选择</option>
-          <optgroup label="节点"><option v-for="node in nodes" :key="node.id" :value="nodeId(node.id)">{{optionLabel(node)}}</option></optgroup>
-          <optgroup v-if="relationships.length" label="关系"><option v-for="rel in relationships" :key="rel.id" :value="relationshipId(rel.id)">{{rel.type}} · {{short(label(nodeById.get(rel.source)),12)}} → {{short(label(nodeById.get(rel.target)),12)}}</option></optgroup>
-        </select>
-      </label>
-      <dl v-if="selected" class="properties">
-        <dt>{{selected.type ? '关系类型' : '节点标签'}}</dt><dd>{{selected.type || selected.labels?.join(' / ')}}</dd>
-        <dt>Element ID</dt><dd>{{selected.id}}</dd>
-        <template v-for="(value,key) in selected.properties" :key="key"><dt>{{key}}</dt><dd>{{display(value)}}</dd></template>
-        <dd v-if="!Object.keys(selected.properties || {}).length">没有额外属性</dd>
-      </dl>
-    </template>
-    <p v-else-if="rows.length" class="counts">查询仅返回记录或属性值，可查看下方原始记录。</p>
-    <p v-else class="counts">Neo4j 未返回记录。</p>
-    <details v-if="rows.length" :open="!nodes.length">
-      <summary>查询记录（{{result.row_count}} 条）</summary>
-      <small v-if="rows.length < result.row_count">显示前 {{rows.length}} 条记录</small>
-      <div v-for="(row,i) in rows" :key="i" class="record">
-        <strong>记录 {{i+1}}</strong>
-        <dl class="properties"><template v-for="(value,key) in row" :key="key"><dt>{{key}}</dt><dd>{{display(value)}}</dd></template></dl>
-      </div>
-    </details>
+    </div>
+    <aside ref="panel" v-if="selected || mode==='fullscreen'" class="panel">
+      <button v-if="selected" class="dismiss" aria-label="关闭档案卡" @click="selectNode('')">×</button>
+      <RelicArchiveCard v-if="selected" :key="selected.id" :node="selected" :result="result"
+        :asking-disabled="askingDisabled" :readonly="readonly" @select="selectNode($event,true)"
+        @ask="(question,opts)=>emit('ask',question,opts)" />
+      <template v-if="mode==='fullscreen'">
+        <h3>本图谱藏品清单 · {{relics.length}}</h3>
+        <button v-for="node in relics" :key="node.id" class="list-item"
+          :aria-pressed="node.id===selection" @click="selectNode(node.id,true)">{{nodeName(node)}}</button>
+      </template>
+    </aside>
   </section>
+  <p v-else>{{result.rows?.length ? '本次仅返回查询记录，无可展示的节点。' : '本次未查到关联文物。'}}</p>
 </template>
 
 <style scoped>
-.counts {font-size:12px;color:#786651;margin:7px 0}
-.graph-toolbar {display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
-.graph-toolbar button {border:1px solid #dfcbae;background:#fffaf0;color:#765131;font:inherit;font-size:12px;padding:4px 8px;border-radius:4px;cursor:pointer}
-.graph-toolbar button:hover {background:#f0e2cd;color:var(--cinnabar)}
-.canvas {position:relative;overflow:hidden;overscroll-behavior:contain;touch-action:none;border:1px solid #e0cdb0;border-radius:5px;background:#fffcf5;width:100%;height:clamp(300px,45vh,500px);cursor:grab}
+.graph-result,.workspace,.panel {min-width:0;min-height:0}
+.graph-toolbar,.graph-caption,.legend {display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.graph-toolbar {margin:0 0 9px}
+.graph-toolbar button,.graph-toolbar :slotted(button) {border:1px solid #dfcbae;background:#fffaf0;color:#765131;font:12px/1.5 "Microsoft YaHei",sans-serif;padding:5px 8px;border-radius:5px;cursor:pointer}
+.graph-toolbar button:nth-child(-n+2) {min-width:30px;font-size:17px;line-height:18px}
+.graph-toolbar button:hover,.list-item:hover,.list-item[aria-pressed=true] {background:#f0e2cd;color:var(--cinnabar)}
+.surface {position:relative;overflow:hidden;border:1px solid #e0cdb0;border-radius:6px;height:var(--graph-height,360px);
+  background:radial-gradient(#dec9a855 .8px,transparent 1px) 0 0/16px 16px,#fffcf5}
+.canvas,.tap-layer {position:absolute;inset:0;touch-action:none;cursor:grab}
+.tap-layer {touch-action:pan-y;cursor:pointer;z-index:1}
 .canvas:active {cursor:grabbing}
-.graph-caption {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;margin:6px 0;color:#786651;font-size:11px}
-.legend {display:flex;flex-wrap:wrap;gap:4px 10px}
+.graph-caption {justify-content:space-between;margin-top:8px;color:#786651;font-size:11px}
+.legend {gap:10px}
 .legend span {display:inline-flex;align-items:center;gap:4px}
 .legend i {width:10px;height:10px;border:1px solid;border-radius:50%}
-.graph-caption small {font-size:11px}
-.inspect {display:grid;gap:4px;font-size:12px;color:#786651;margin-top:10px}
-select {max-width:100%;min-width:0;padding:6px;border:1px solid #e0cdb0;border-radius:4px;background:#fffaf0;color:#372c24}
-.properties {margin:6px 0;font-size:12px}
-dt {font-weight:600;color:#786651;margin-top:5px}
-dd {margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-summary {cursor:pointer;color:#8f4a2e;font-size:13px;margin-top:9px}
-.record {border-top:1px solid #e0cdb0;margin-top:8px;padding-top:8px}
-.record strong {font-size:12px;color:#786651}
+.legend .ring {border:3px double #b38748}
+.panel {position:relative;margin-top:12px;background:#fffdf7;padding:14px;border:1px solid #e6d7bf;border-radius:7px}
+.dismiss {position:absolute;z-index:1;right:4px;top:4px;border:1px solid #e6d7bf;background:#fffaf0ed;color:#942e25;cursor:pointer;width:28px;height:28px;border-radius:50%;font-size:18px}
+.fullscreen {flex:1;display:grid;grid-template-columns:minmax(0,1fr) max(32%,340px)}
+.fullscreen .workspace {display:flex;flex-direction:column;padding:14px}
+.fullscreen .surface {flex:1;min-height:0}
+.fullscreen .panel {overflow:auto;overscroll-behavior:contain;margin:0;border-radius:0}
+h3 {font:600 17px var(--song);color:#6a452c;margin:16px 0 9px}
+.list-item {display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid #ecdcc4;padding:10px 5px;color:#694932;cursor:pointer;overflow-wrap:anywhere}
+@media(max-width:768px) {
+  .embedded .surface {height:280px}
+  .fullscreen {grid-template-columns:minmax(0,1fr);grid-template-rows:54% 46%}
+  .fullscreen .workspace {padding:8px}
+  .fullscreen .panel {border-radius:16px 16px 0 0;padding-bottom:max(18px,env(safe-area-inset-bottom))}
+  .graph-toolbar button,.graph-toolbar :slotted(button) {padding:6px;min-height:34px}
+  .panel {padding:10px}
+}
 </style>

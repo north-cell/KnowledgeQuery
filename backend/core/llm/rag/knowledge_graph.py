@@ -1,3 +1,5 @@
+import asyncio
+from urllib.parse import urlsplit
 from typing import List, Dict, Any
 from neo4j import AsyncGraphDatabase, READ_ACCESS, unit_of_work
 from neo4j.exceptions import ServiceUnavailable, AuthError, ClientError
@@ -8,6 +10,30 @@ import re
 import math
 
 logger = logging.getLogger(__name__)
+
+TRUSTED_IMAGE_HOSTS = frozenset({
+    'media.britishmuseum.org', 'media.artmuseum.princeton.edu', 'nrs.hvrd.art',
+})
+IMAGE_TIMEOUT = 3.0
+IMAGE_QUERY = """
+MATCH (r:CulturalRelic)-[:HAS_IMAGE]->(i:Image)
+WHERE elementId(r) IN $ids AND i.img_url IS NOT NULL
+RETURN elementId(r) AS rid, collect(DISTINCT i.img_url) AS urls
+"""
+
+
+def is_trusted_image_url(value: Any) -> str | None:
+    if not isinstance(value, str) or len(value) > 400 or re.search(r'[\s\\]', value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        if (parsed.scheme == 'https' and parsed.hostname in TRUSTED_IMAGE_HOSTS
+                and parsed.username is None and parsed.password is None
+                and parsed.port != 0):
+            return value
+    except ValueError:
+        pass
+    return None
 
 
 class UnsafeCypher(ValueError):
@@ -62,7 +88,7 @@ def json_value(value):
 def query_preview(results):
     rows = results or []
     preview = dict(rows=json_value(rows[:30]), row_count=len(rows), nodes=[], relationships=[],
-                   node_count=0, relationship_count=0)
+                   node_count=0, relationship_count=0, truncated=False)
     graph = getattr(results, 'graph', None)
     if graph is None:
         return preview
@@ -114,6 +140,37 @@ class KnowledgeGraph:
             await self.driver.close()
             logger.info("Neo4j数据库连接已关闭")
         
+    async def enrich_preview_images(self, preview: dict) -> dict:
+        """Attach trusted thumbnails without changing the preview topology."""
+        @unit_of_work(timeout=IMAGE_TIMEOUT)
+        async def read(tx):
+            result = await tx.run(IMAGE_QUERY, ids=list(missing))
+            return await result.data()
+
+        async def query():
+            async with self.driver.session(default_access_mode=READ_ACCESS) as session:
+                return await session.execute_read(read)
+
+        try:
+            missing = {node['id']: node for node in preview.get('nodes', [])[:30]
+                       if 'CulturalRelic' in node.get('labels', [])
+                       and not is_trusted_image_url(node.get('properties', {}).get('img_url'))}
+            if not missing:
+                return preview
+            rows = await asyncio.wait_for(query(), timeout=IMAGE_TIMEOUT)
+            updates = {}
+            for row in rows:
+                if row['rid'] in missing:
+                    for url in row['urls']:
+                        if is_trusted_image_url(url):
+                            updates[row['rid']] = url
+                            break
+            for rid, url in updates.items():
+                missing[rid].setdefault('properties', {})['img_url'] = url
+        except Exception as exc:
+            logger.warning('图谱缩略图补查失败 (%s)', type(exc).__name__)
+        return preview
+
     async def execute_query(self, cypher_query: str) -> List[Dict[str, Any]]:
         """
         执行Cypher查询并返回结果
