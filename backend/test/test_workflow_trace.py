@@ -36,12 +36,12 @@ class WorkflowTraceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_shared_retrieval_trace_and_no_evidence(self):
         from core.rag.base import Passage
-        passage = Passage('chunk', 'doc', 'revision', '标题', '测试资料', '全文')
+        passage = Passage('chunk', 'doc', 'revision', '标题', '测试资料', '全文', source_type='public_knowledge')
         search = Mock(return_value=([passage], []))
         options = dict(trace=self.trace, passages=(passage,), retriever=search)
         result = [chunk async for chunk in self.llm.get_kb_streaming_response(self.messages, **options)]
         self.assertEqual(result, ['测试回答'])
-        self.assertIn(('tool.finished', {'name':'search_docs','status':'ok','hits':1,
+        self.assertIn(('tool.finished', {'name':'search_docs','scope':'public','status':'ok','hits':1,
             'documents':[{'title':'标题','locator':'全文','text':'测试资料','urls':(),'source_id':'doc'}]}), self.events)
         self.assertIn(('context.retrieved', {'count':1}), self.events)
         self.events.clear()
@@ -50,8 +50,32 @@ class WorkflowTraceTests(unittest.IsolatedAsyncioTestCase):
         result = [chunk async for chunk in self.llm.get_kb_streaming_response(self.messages, **options)]
         self.assertIn('中国国家博物馆 923 节', ''.join(result))
         self.assertIn('恕不臆测', ''.join(result))
-        self.assertIn(('tool.finished', {'name':'search_docs','status':'empty','hits':0,'documents':[]}), self.events)
+        self.assertIn(('tool.finished', {'name':'search_docs','scope':'public','status':'empty','hits':0,'documents':[]}), self.events)
         self.llm.async_client.chat.completions.create.assert_not_called()
+
+    async def test_personal_no_hits_with_and_without_passages(self):
+        from core.rag.base import Passage
+        passage = Passage('chunk', 'doc', 'rev', '笔记', '资料', '全文')
+        for passages in ([], [passage]):
+            with self.subTest(empty=not passages):
+                self.events.clear()
+                result = [part async for part in self.llm.get_kb_streaming_response(
+                    self.messages, passages=passages, kb_id='mine', trace=self.trace,
+                    retriever=Mock(return_value=([], [])))]
+                self.assertEqual(''.join(result), '当前所选个人知识库中暂未查到与您问题相关的依据，为保证文博信息严谨，恕不臆测。')
+                self.assertIn(('tool.finished', dict(name='search_docs', scope='personal', status='empty',
+                                                     hits=0, documents=[])), self.events)
+        self.llm.async_client.chat.completions.create.assert_not_called()
+
+    async def test_empty_snapshot_requires_explicit_public_id(self):
+        for kb_id, scope in [(None, 'personal'), ('public', 'public')]:
+            with self.subTest(kb_id=kb_id):
+                self.events.clear()
+                result = [part async for part in self.llm.get_kb_streaming_response(
+                    self.messages, passages=[], kb_id=kb_id, trace=self.trace)]
+                self.assertEqual('中国国家博物馆 923 节' in ''.join(result), scope == 'public')
+                self.assertIn(('tool.finished', dict(name='search_docs', scope=scope, status='empty',
+                                                     hits=0, documents=[])), self.events)
 
     async def test_outside_public_collection(self):
         from core.rag.base import Passage
@@ -60,7 +84,7 @@ class WorkflowTraceTests(unittest.IsolatedAsyncioTestCase):
         result = [part async for part in self.llm.get_kb_streaming_response(
             question, passages=(hit,), retriever=lambda *_: ([hit], []), trace=self.trace)]
         self.assertIn('恕不臆测', ''.join(result))
-        self.assertIn(('tool.finished', dict(name='search_docs', status='empty', hits=0, documents=[])), self.events)
+        self.assertIn(('tool.finished', dict(name='search_docs', scope='public', status='empty', hits=0, documents=[])), self.events)
         self.llm.async_client.chat.completions.create.assert_not_called()
 
     async def test_empty_graph_returns_only_collection_notice(self):

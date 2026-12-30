@@ -87,6 +87,7 @@ class GuestTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(messages[0]['content'], '2')
             if mode == 2:
                 self.assertEqual(options['top_k'], 3)
+                self.assertEqual(options['kb_id'], 'public')
         self.snapshot.assert_called_once()
 
     async def test_day_and_device_limit(self):

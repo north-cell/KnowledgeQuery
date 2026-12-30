@@ -89,7 +89,7 @@ async def produce(queue, rid, question, passages):
         messages = [turn.model_dump() for turn in question.history] if question.session_type == 1 else []
         messages.append(dict(role='user', content=question.content))
         await generate_answer(question.session_type, messages, settings.AIHUBMIX_MODEL,
-                              trace, passages, knowledge.search)
+                              trace, passages, knowledge.search, kb_id='public')
         await trace('run.completed')
     except Exception as exc:
         code = exc.code if isinstance(exc, AgentError) else 'generation_failed'

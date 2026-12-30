@@ -99,7 +99,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { isGuest, guestQuota, user, inviteLogin } from '../../stores/auth'
-import { newGuestSession } from '../../stores/guestSessions'
+import { newGuestSession, SESSION_TYPE_TITLES } from '../../stores/guestSessions'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { chatApi } from '../../services/api'
@@ -107,13 +107,6 @@ import PalaceMark from '../PalaceMark.vue'
 import { ChatLineRound, Reading, Connection, Document, Edit, Delete, Plus, MoreFilled, SwitchButton, Fold, ArrowUp } from '@element-plus/icons-vue'
 const icons = {1:ChatLineRound, 2:Reading, 3:Connection, 4:Document}
 const labels = {1:'新建会话',2:'知识库问答',3:'知识图谱问答'}
-
-// 会话类型对应的默认标题
-const SESSION_TYPE_TITLES = {
-  1: '新对话',
-  2: '新知识库问答',
-  3: '新知识图谱问答'
-}
 
 const props = defineProps({
   currentSessionId: {
@@ -211,7 +204,7 @@ const confirmRenameSession = async () => {
     renameDialogVisible.value = false
     ElMessage.success('重命名成功')
   } catch (error) {
-    console.error('重命名会话失败:', error)
+    if (error.response?.status === 401) return
     ElMessage.error('重命名会话失败')
   }
 }

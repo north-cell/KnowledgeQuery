@@ -1,13 +1,16 @@
 import { reactive } from 'vue'
 import { readStorage, saveStorage } from './auth'
 
+export const SESSION_TYPE_TITLES = {1:'新对话', 2:'新知识库问答', 3:'新知识图谱问答'}
+export const questionTitle = content => Array.from(content).slice(0, 22).join('')
+
 const key = 'guest_sessions_v1'
 
 function lightweight(sessions) {
   return sessions.slice(0, 10).map(({id, type, title, messages}) => ({
     id, type, title,
-    messages:messages.slice(-30).map(({type, content, run_id, status, tool}) =>
-      ({type, content, run_id, status, tool})),
+    messages:messages.slice(-30).map(({type, content, run_id, status, tool, scope}) =>
+      ({type, content, run_id, status, tool, scope})),
   }))
 }
 
@@ -40,6 +43,14 @@ export function persistGuestSessions() {
       if (error.name !== 'QuotaExceededError' || !records.length) return
       records.pop()
     }
+  }
+}
+
+export function nameGuestSession(id, content) {
+  const session = guestSessions.find(item => item.id === id)
+  if (session && !session.messages.length && session.title === SESSION_TYPE_TITLES[session.type]) {
+    session.title = questionTitle(content)
+    persistGuestSessions()
   }
 }
 

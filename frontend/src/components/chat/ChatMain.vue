@@ -60,10 +60,10 @@
               </div>
               <div v-else class="message-text markdown-body">
                 <v-md-preview :text="message.content" />
-                <div v-if="message.tool === 'empty' && recommendations[sessionType]" class="recommendations">
+                <div v-if="showRecommendations(message)" class="recommendations">
                   <p>试试这些馆内收录文物</p>
                   <button v-for="question in recommendations[sessionType]" :key="question"
-                    :disabled="loading" @click="useExample(question)">{{question}}</button>
+                    :disabled="loading" @click="fillRecommendation(question)">{{question}}</button>
                 </div>
                 <div v-if="message.content" class="message-actions">
                   <el-button 
@@ -123,7 +123,7 @@ import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { chatApi, agentApi, guestApi } from '../../services/api'
 import { isGuest, guestQuota, updateQuota, inviteLogin } from '../../stores/auth'
-import { newGuestSession, saveGuestMessages, recentHistory } from '../../stores/guestSessions'
+import { newGuestSession, nameGuestSession, questionTitle, saveGuestMessages, recentHistory } from '../../stores/guestSessions'
 // 修改导入，添加更多图标
 import { Position, Document, CircleClose } from '@element-plus/icons-vue'
 
@@ -211,6 +211,18 @@ const useExample = (question) => {
   nextTick(() => (centerInputRef.value || inputRef.value)?.focus())
 }
 
+function showRecommendations(message) {
+  if (message.tool !== 'empty') return false
+  // Older guest records predate scope and always used the public library.
+  const scope = message.scope ?? (isGuest.value ? 'public' : null)
+  return props.sessionType === 3 || (props.sessionType === 2 && scope === 'public')
+}
+
+function fillRecommendation(question) {
+  useExample(question)
+  ElMessage.info('已填入输入框，点击发送即可提问')
+}
+
 // 滚动到底部
 const scrollToBottom = () => {
   if (chatContentRef.value) {
@@ -266,7 +278,10 @@ async function followTrace(message, sid, controller, response = null) {
           }
           message.step = event.type
           message.stepPayload = event.payload
-          if (event.type === 'tool.finished') message.tool = event.payload.status
+          if (event.type === 'tool.finished') {
+            message.tool = event.payload.status
+            if (event.payload.scope) message.scope = event.payload.scope
+          }
           if (event.type === 'answer.delta') {
             message.content += event.payload.text
             await nextTick()
@@ -347,7 +362,7 @@ const sendMessage = async () => {
   loading.value = true
   if (!props.currentSessionId) {
     try {
-      const session = guest ? newGuestSession(content.slice(0, 22), props.sessionType)
+      const session = guest ? newGuestSession(questionTitle(content), props.sessionType)
         : (await chatApi.createSession('新对话',props.sessionType)).data.data
       if (guest !== isGuest.value || props.currentSessionId) return
       if (!session?.id) throw new Error()
@@ -368,6 +383,7 @@ const sendMessage = async () => {
   const history = guest && props.sessionType === 1 ? recentHistory(chatMessages) : []
   chatMessages.push({type:'user',content},{type:'system',content:''})
   const message = chatMessages.at(-1)
+  if (props.sessionType === 2) message.scope = guest || kbId.value === 'public' ? 'public' : 'personal'
   if (guest) Object.assign(message, {
     sid, seq:0, status:'queued', localEvents:[],
     localRun:{question:content, session_type:props.sessionType, session_id:sid, status:'running'},
@@ -412,7 +428,10 @@ const sendMessage = async () => {
     const rid = response.headers.get('X-Run-ID')
     if (guest && !rid) throw new Error('缺少游客执行记录')
     if (rid) {
-      if (guest) message.localRun.run_id = rid
+      if (guest) {
+        message.localRun.run_id = rid
+        nameGuestSession(sid, content)
+      }
       Object.assign(message,{run_id:rid,sid,seq:0,status:'queued'})
       await followTrace(message,sid,controller,response)
     } else {

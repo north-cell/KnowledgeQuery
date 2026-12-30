@@ -60,7 +60,7 @@ def history(db, sid):
     return info
 
 
-async def generate_answer(session_type, messages, model, trace, passages, retriever):
+async def generate_answer(session_type, messages, model, trace, passages, retriever, kb_id=None):
     from core.llm import ai_llm
     generator = {
         1: ai_llm.get_streaming_response,
@@ -70,7 +70,7 @@ async def generate_answer(session_type, messages, model, trace, passages, retrie
     await trace('context.ready', count=len(messages))
     parts, buffer = [], ''
     last_emit = None
-    options = dict(passages=passages, retriever=retriever, top_k=3) if session_type == 2 else {}
+    options = dict(passages=passages, retriever=retriever, top_k=3, kb_id=kb_id) if session_type == 2 else {}
     async for chunk in generator(messages, model=model, trace=trace, **options):
         if not chunk:
             continue
@@ -187,7 +187,8 @@ class RunService:
             if selected_kb:
                 db.flush()
                 db.add(RunKnowledge(run_id=rid, kb_id=selected_kb))
-        task = asyncio.create_task(self.execute(uid, rid, content, model, documents, session_type, messages, passages))
+        task = asyncio.create_task(self.execute(uid, rid, content, model, documents, session_type,
+                                                messages, passages, kb_id=selected_kb))
         self.tasks[rid] = task
         task.add_done_callback(lambda _: self.tasks.pop(rid, None))
         return dict(run_id=rid, status='queued')
@@ -267,7 +268,7 @@ class RunService:
             append(db, run, 'run.' + status, dict(error_code=error) if error else {})
             return True
 
-    async def execute(self, uid, rid, content, model, documents, session_type=4, messages=None, passages=None):
+    async def execute(self, uid, rid, content, model, documents, session_type=4, messages=None, passages=None, kb_id=None):
         active_tool = None
 
         async def emit(kind, payload):
@@ -278,7 +279,7 @@ class RunService:
                     raise asyncio.CancelledError
                 keys = ('text',) if kind == 'answer.delta' else ('name','status','hits','error_code','count')
                 if kind == 'tool.finished' and session_type == 2 and payload.get('name') == 'search_docs':
-                    keys += ('documents',)
+                    keys += ('documents', 'scope')
                 if kind == 'tool.finished' and session_type == 3:
                     keys += ('cypher', 'result')
                 append(db, run, kind, {k: payload[k] for k in keys if k in payload})
@@ -310,7 +311,7 @@ class RunService:
                 self.finish(rid, 'completed', result)
             else:
                 answer = await generate_answer(session_type, messages, model, trace,
-                                               passages, self.knowledge.search)
+                                               passages, self.knowledge.search, kb_id=kb_id)
                 self.finish(rid, 'completed', text=answer)
         except AgentError as exc:
             await fail(exc.code)

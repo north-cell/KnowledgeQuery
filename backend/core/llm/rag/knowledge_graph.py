@@ -1,13 +1,41 @@
 from typing import List, Dict, Any
-from neo4j import AsyncGraphDatabase
+from neo4j import AsyncGraphDatabase, READ_ACCESS
 from neo4j.exceptions import ServiceUnavailable, AuthError, ClientError
 import json
 from config.config_info import settings
 import logging
-import asyncio
+import re
 import math
 
 logger = logging.getLogger(__name__)
+
+
+class UnsafeCypher(ValueError):
+    """The model produced a statement outside the supported read-only subset."""
+
+
+# Match comments, quoted literals and escaped identifiers in one pass: a // in
+# a string is data, and a quote in a comment must not hide the next clause.
+_NON_CODE = re.compile(
+    r"""//[^\r\n\u2028\u2029]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:``|[^`])*`""",
+    re.DOTALL,
+)
+_FORBIDDEN = re.compile(
+    r'\b(?:CREATE|INSERT|MERGE|DELETE|DETACH|NODETACH|SET|REMOVE|DROP|FOREACH|LOAD|CALL|'
+    r'ALTER|RENAME|GRANT|DENY|REVOKE|SHOW|TERMINATE|START|STOP|USE|ENABLE|DISABLE|'
+    r'DEALLOCATE|REALLOCATE|APOC|DBMS)\b', re.IGNORECASE,
+)
+
+
+def validate_read_query(query: str):
+    # Reject ambiguous escapes before tokenization, and fail closed on
+    # unterminated quotes/comments or more than one statement.
+    if re.search(r'\\[uU]', query):
+        raise UnsafeCypher('仅支持只读图谱查询')
+    code = _NON_CODE.sub(' ', query).strip().removesuffix(';')
+    if (not re.match(r'(?:MATCH|OPTIONAL\s+MATCH|WITH|UNWIND|RETURN)\b', code, re.IGNORECASE)
+            or re.search(r"""['"`;\\]|/\*|\*/""", code) or _FORBIDDEN.search(code)):
+        raise UnsafeCypher('仅支持只读图谱查询')
 
 
 class QueryResults(list):
@@ -94,15 +122,19 @@ class KnowledgeGraph:
         Returns:
             List[Dict[str, Any]]: 查询结果
         """
+        validate_read_query(cypher_query)
         if not self.driver:
             self._connect()
-            
+
+        async def read(tx):
+            result = await tx.run(cypher_query)
+            graph = await result.graph()
+            records = await result.data()
+            return QueryResults(records, graph)
+
         try:
-            async with self.driver.session() as session:
-                result = await session.run(cypher_query)
-                graph = await result.graph()
-                records = await result.data()
-                return QueryResults(records, graph)
+            async with self.driver.session(default_access_mode=READ_ACCESS) as session:
+                return await session.execute_read(read)
         except ServiceUnavailable as e:
             logger.error(f"Neo4j服务不可用: {str(e)}")
             raise Exception("Neo4j数据库服务未启动或无法访问，请确保数据库服务正在运行。")
