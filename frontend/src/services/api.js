@@ -1,9 +1,7 @@
-import axios from 'axios';
+import axios from 'axios'
+import { guestId, token, handleUnauthorized } from '../stores/auth'
 
-
-// const API_BASE_URL = 'http://localhost:9988/v1/api';
-
-const API_BASE_URL = import.meta.env.VITE_APP_BASE_URL;
+const API_BASE_URL = import.meta.env.VITE_APP_BASE_URL || 'http://127.0.0.1:9988/v1/api'
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -13,47 +11,32 @@ const api = axios.create({
   }
 });
 
-// 请求拦截器，添加token
-api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      config.headers['Authorization'] = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
-  }
-);
+api.interceptors.request.use(config => {
+  if (token.value && !config.headers['X-Guest-Id']) config.headers.Authorization = `Bearer ${token.value}`
+  return config
+})
 
-// 添加响应拦截器，处理401错误
-api.interceptors.response.use(
-  (response) => {
-    return response;
-  },
-  (error) => {
-    // 检查是否为401未授权错误
-    if (error.response && error.response.status === 401) {
-      // 清除失效的token和用户信息
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      
-      // 获取当前页面URL，排除登录和注册页面（避免无限重定向）
-      const currentPath = window.location.pathname;
-      if (currentPath !== '/login' && currentPath !== '/register') {
-        // 提示用户
-        // 使用setTimeout避免在重定向前无法看到提示
-        setTimeout(() => {
-          alert('您的登录已过期，请重新登录');
-          // 跳转到登录页面
-          window.location.href = '/login';
-        }, 100);
-      }
-    }
-    return Promise.reject(error);
-  }
-);
+api.interceptors.response.use(response => response, async error => {
+  if (error.response?.status === 401) await handleUnauthorized(error.config?.headers?.Authorization)
+  throw error
+})
+
+async function streamRequest(path, signal, body, guest = false) {
+  const headers = {Accept:'text/event-stream'}
+  if (guest) headers['X-Guest-Id'] = guestId.value
+  else if (token.value) headers.Authorization = `Bearer ${token.value}`
+  if (body) headers['Content-Type'] = 'application/json'
+  const response = await fetch(API_BASE_URL + path, {
+    method:body ? 'POST' : 'GET', headers, signal, cache:'no-store', body:JSON.stringify(body),
+  })
+  if (response.status === 401) await handleUnauthorized(headers.Authorization)
+  return response
+}
+
+export const guestApi = {
+  quota: () => api.get('/chat/guest/quota', {headers:{'X-Guest-Id':guestId.value}}),
+  stream: (body, signal) => streamRequest('/chat/guest/stream', signal, body, true),
+}
 
 // 账号相关API
 export const accountApi = {
@@ -102,25 +85,9 @@ export const chatApi = {
   },
   
   // 发送消息并获取AI流式回复
-  sendStreamMessage: (sessionId, content, model = '', trace = false, knowledge = {}) => {
-    const token = localStorage.getItem('token');
-    return {
-      url: `${API_BASE_URL}/chat/sessions/${sessionId}/stream${trace ? '?trace=true' : ''}`,
-      options: {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': token ? `Bearer ${token}` : '',
-          'Accept': 'text/event-stream'
-        },
-        body: JSON.stringify({ content, model, ...knowledge }),
-        // 确保使用正确的模式处理流
-        cache: 'no-store',
-        credentials: 'same-origin'
-      }
-    };
-  },
-  
+  sendStreamMessage: (sid, body, signal) =>
+    streamRequest(`/chat/sessions/${sid}/stream?trace=true`, signal, body),
+
   // 根据会话类型创建会话的简便方法
   createNormalSession: (title = "新对话") => {
     return api.post('/chat/sessions', { title, type: 1 });
@@ -166,8 +133,5 @@ export const knowledgeApi = {
 export const agentApi = {
   detail: id => api.get(`/agent/runs/${id}`),
   cancel: id => api.post(`/agent/runs/${id}/cancel`),
-  events: (id, after, signal) => fetch(`${API_BASE_URL}/agent/runs/${id}/events?after=${after}`, {
-    headers: {Authorization: `Bearer ${localStorage.getItem('token')}`, Accept: 'text/event-stream'},
-    cache: 'no-store', signal
-  })
+  events: (id, after, signal) => streamRequest(`/agent/runs/${id}/events?after=${after}`, signal)
 }

@@ -60,6 +60,33 @@ def history(db, sid):
     return info
 
 
+async def generate_answer(session_type, messages, model, trace, passages, retriever):
+    from core.llm import ai_llm
+    generator = {
+        1: ai_llm.get_streaming_response,
+        2: ai_llm.get_kb_streaming_response,
+        3: ai_llm.get_kg_streaming_response,
+    }[session_type]
+    await trace('context.ready', count=len(messages))
+    parts, buffer = [], ''
+    last_emit = None
+    options = dict(passages=passages, retriever=retriever, top_k=3) if session_type == 2 else {}
+    async for chunk in generator(messages, model=model, trace=trace, **options):
+        if not chunk:
+            continue
+        parts.append(chunk)
+        buffer += chunk
+        if last_emit is None or len(buffer) >= 160 or monotonic() - last_emit >= .12:
+            await trace('answer.delta', text=buffer)
+            buffer, last_emit = '', monotonic()
+    if buffer:
+        await trace('answer.delta', text=buffer)
+    answer = ''.join(parts)
+    if not answer.strip():
+        raise AgentError('empty_answer')
+    return answer
+
+
 class RunService:
     def __init__(self, factory):
         self.db = factory
@@ -282,29 +309,8 @@ class RunService:
                 result = await asyncio.wait_for(run_once(content, make_model(model), context, emit), 60)
                 self.finish(rid, 'completed', result)
             else:
-                from core.llm import ai_llm
-                generator = {
-                    1: ai_llm.get_streaming_response,
-                    2: ai_llm.get_kb_streaming_response,
-                    3: ai_llm.get_kg_streaming_response,
-                }[session_type]
-                await trace('context.ready', count=len(messages))
-                parts, buffer = [], ''
-                last_emit = None
-                options = dict(passages=passages, retriever=self.knowledge.search) if session_type == 2 else {}
-                async for chunk in generator(messages, model=model, trace=trace, **options):
-                    if not chunk:
-                        continue
-                    parts.append(chunk)
-                    buffer += chunk
-                    if last_emit is None or len(buffer) >= 160 or monotonic() - last_emit >= .12:
-                        await trace('answer.delta', text=buffer)
-                        buffer, last_emit = '', monotonic()
-                if buffer:
-                    await trace('answer.delta', text=buffer)
-                answer = ''.join(parts)
-                if not answer.strip():
-                    raise AgentError('empty_answer')
+                answer = await generate_answer(session_type, messages, model, trace,
+                                               passages, self.knowledge.search)
                 self.finish(rid, 'completed', text=answer)
         except AgentError as exc:
             await fail(exc.code)

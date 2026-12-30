@@ -1,0 +1,77 @@
+import { computed, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+
+export function readStorage(key) {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+
+export function saveStorage(key, value) {
+  try {
+    if (value == null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+  } catch { /* Keep the reactive state when storage is disabled. */ }
+}
+
+function readUser() {
+  try {
+    const user = JSON.parse(readStorage('user'))
+    if (typeof user?.name === 'string') return user
+  } catch { /* Discard malformed data below. */ }
+  saveStorage('user', null)
+  return null
+}
+
+function deviceId() {
+  const saved = readStorage('guest_id')
+  if (/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(saved)) return saved
+  const id = crypto.randomUUID()
+  saveStorage('guest_id', id)
+  return id
+}
+
+const storedToken = readStorage('token')
+export const token = ref(['null', 'undefined'].includes(storedToken) ? null : storedToken)
+export const user = ref(token.value ? readUser() : null)
+if (!token.value) saveStorage('user', null)
+export const isGuest = computed(() => !token.value)
+export const guestId = ref(deviceId())
+export const guestQuota = ref({limit:10, remaining:null, resetAt:null})
+
+export function updateQuota({limit, remaining, reset_at}) {
+  if (remaining == null || !limit) return
+  guestQuota.value = {limit:Number(limit), remaining:Number(remaining), resetAt:reset_at}
+}
+
+let expiryNotice
+export function setAccount(data) {
+  expiryNotice?.close()
+  user.value = data ? {userId:data.user_id, name:data.name, phone:data.phone_number} : null
+  token.value = data?.access_token || null
+  saveStorage('user', user.value && JSON.stringify(user.value))
+  saveStorage('token', token.value)
+}
+
+let redirecting = false
+export async function handleUnauthorized(authorization) {
+  if (redirecting || isGuest.value || authorization !== `Bearer ${token.value}`) return
+  redirecting = true
+  try {
+    const {default:router} = await import('../router')
+    if (authorization !== `Bearer ${token.value}`) return
+    const redirect = router.currentRoute.value.fullPath
+    setAccount(null)
+    expiryNotice = ElMessage.warning('登录凭证已过期，请重新登录')
+    await router.replace({path:'/login', query:{redirect}})
+  } finally {
+    redirecting = false
+  }
+}
+
+export function inviteLogin(router, exhausted = false) {
+  const copy = exhausted ? '今日免费体验次数已用完，请登录后继续使用。' :
+    '登录后即可管理个人知识库，上传资料，在馆藏之外探索自己的收藏。'
+  ElMessageBox.confirm(copy, exhausted ? '今日体验已满' : '开启个人知识库', {
+    customClass:'palace-invite', confirmButtonText:'前往登录', cancelButtonText:'稍后再说',
+  }).then(() => router.push({path:'/login', query:{redirect:exhausted ? '/chat' : '/knowledgebase'}}))
+    .catch(() => {})
+}

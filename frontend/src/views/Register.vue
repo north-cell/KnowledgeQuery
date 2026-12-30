@@ -24,7 +24,8 @@
       <router-link to="/privacy-policy" target="_blank">《隐私政策》</router-link>
     </div>
     <el-button native-type="submit" type="primary" :loading="loading" class="action">注册</el-button>
-    <p class="switch">已有账号？<router-link to="/login">返回登录</router-link></p>
+    <router-link class="guest-entry" to="/chat">暂不登录，先以游客身份体验</router-link>
+    <p class="switch">已有账号？<router-link :to="{path:'/login', query:$route.query}">返回登录</router-link></p>
   </el-form>
 </template>
 
@@ -98,7 +99,7 @@ const handleRegister = async () => {
         
         if (response.data.code === 200) {
           ElMessage.success('注册成功，请登录')
-          router.push('/login')
+          router.push({path:'/login', query:router.currentRoute.value.query})
         } else {
           ElMessage.error(response.data.message || '注册失败')
         }

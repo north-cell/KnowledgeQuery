@@ -14,9 +14,9 @@
           {{ labels[type] }}
           <el-icon class="add"><Plus/></el-icon>
         </button>
-        <router-link class="chat-button knowledge-link" to="/knowledgebase">
+        <button class="chat-button knowledge-link" @click="isGuest ? inviteLogin(router) : router.push('/knowledgebase')">
           <el-icon><Reading/></el-icon> 知识库管理
-        </router-link>
+        </button>
       </nav>
       <div class="history-title">历史会话</div>
         <div class="submenu">
@@ -50,7 +50,16 @@
         </div>
     </div>
     <div class="sidebar-footer">
-      <div class="user-panel" @click="toggleUserMenu">
+      <template v-if="isGuest">
+        <div class="user-panel visitor">
+          <span class="portrait">客</span>
+          <div class="user-info">游客体验中
+            <div class="user-status">今日剩余 {{guestQuota.remaining ?? '…'}}/{{guestQuota.limit}} 次（仅存本机）</div>
+          </div>
+        </div>
+        <button class="sign-in" @click="router.push('/login')">登录 / 注册</button>
+      </template>
+      <div v-else class="user-panel" @click="toggleUserMenu">
         <span class="portrait">{{ user?.name?.slice(0,1) || "客" }}</span>
         <div class="user-info">
           <div class="username">{{ user?.name || '未登录' }}</div>
@@ -87,7 +96,10 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { isGuest, guestQuota, user, inviteLogin } from '../../stores/auth'
+import { newGuestSession } from '../../stores/guestSessions'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { chatApi } from '../../services/api'
@@ -134,11 +146,7 @@ const newSessionTitle = ref('')
 const sessionToRename = ref(null)
 const showUserMenu = ref(false)
 
-// 从本地存储获取用户信息
-const user = computed(() => {
-  const userStr = localStorage.getItem('user')
-  return userStr ? JSON.parse(userStr) : null
-})
+const router = useRouter()
 
 // 切换会话
 const switchSession = (sessionId) => {
@@ -152,6 +160,7 @@ const createNewSession = async (sessionType = 1) => {
   try {
     const title = SESSION_TYPE_TITLES[sessionType] || '新对话'
     
+    if (isGuest.value) return emit('session-created', newGuestSession(title, sessionType))
     const response = await chatApi.createSession(title, sessionType)
     if (response.data && response.data.data) {
       const newSession = response.data.data
@@ -159,7 +168,7 @@ const createNewSession = async (sessionType = 1) => {
       ElMessage.success('创建会话成功')
     }
   } catch (error) {
-    console.error('创建会话失败:', error)
+    if (error.response?.status === 401) return
     ElMessage.error('创建会话失败')
   }
 }
@@ -172,11 +181,11 @@ const deleteSession = (sessionId) => {
     type: 'warning'
   }).then(async () => {
     try {
-      await chatApi.deleteSession(sessionId)
+      if (!isGuest.value) await chatApi.deleteSession(sessionId)
       emit('session-deleted', sessionId)
       ElMessage.success('删除会话成功')
     } catch (error) {
-      console.error('删除会话失败:', error)
+      if (error.response?.status === 401) return
       ElMessage.error('删除会话失败')
     }
   }).catch(() => {})
@@ -197,7 +206,7 @@ const confirmRenameSession = async () => {
   }
   
   try {
-    await chatApi.updateSession(sessionToRename.value.id, newSessionTitle.value)
+    if (!isGuest.value) await chatApi.updateSession(sessionToRename.value.id, newSessionTitle.value)
     emit('session-renamed', { id: sessionToRename.value.id, title: newSessionTitle.value })
     renameDialogVisible.value = false
     ElMessage.success('重命名成功')
@@ -277,6 +286,10 @@ button:focus-visible,.submenu-item:focus-within {outline:2px solid #f1d9a5;outli
 .session-actions {display:flex;align-items:center}
 .no-sessions {padding:10px 12px;font-size:13px;color:#e2bfa5}
 .sidebar-footer {border-top:1px solid #edce9844;padding:20px 6px}
+.visitor {gap:8px;cursor:default}
+.visitor .portrait {flex:none;width:32px;height:32px}
+.visitor .user-status {font-size:11px}
+.sign-in {width:100%;margin-top:12px;color:#942e25;background:#f6e1bf;text-align:center;padding:7px;border-radius:5px;font-weight:600}
 .user-panel {position:relative;cursor:pointer}
 .portrait {display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:#eed5ae;color:#762520;font:600 18px var(--song)}
 .user-info {min-width:0;font-size:15px}

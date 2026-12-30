@@ -2,9 +2,22 @@
   <GuideChat v-if="sessionType === 4" :key="currentSessionId" :sid="currentSessionId" :collapsed="sidebarCollapsed"
     @updated="emit('messages-updated')" />
   <div v-else class="main-content" :class="{ 'content-expanded': sidebarCollapsed }">
-    <header class="mode-title" :class="{collapsed:sidebarCollapsed}">{{ ['','博物馆问答','知识库问答','知识图谱问答'][sessionType] }}</header>
-    <KnowledgePicker v-if="sessionType===2" :key="currentSessionId" v-model="kbId" :disabled="loading"
+    <header class="mode-title" :class="{collapsed:sidebarCollapsed}">
+      {{ ['','博物馆问答','知识库问答','知识图谱问答'][sessionType] }}
+      <div v-if="isGuest" class="quota">
+        <b>游客试玩 · </b>剩 {{ guestQuota.remaining ?? '…' }}<b>/{{guestQuota.limit}}</b> 次
+        <button @click="router.push('/login')">登录</button>
+      </div>
+    </header>
+    <div v-if="sessionType===2 && isGuest" class="collection">
+      当前检索：国博公共资料库（923 节馆藏资料）<span>｜登录可上传个人知识库</span>
+      <button @click="inviteLogin(router)">登录上传</button>
+    </div>
+    <KnowledgePicker v-else-if="sessionType===2" :key="currentSessionId" v-model="kbId" :disabled="loading"
       @consent="kbConsent=$event" @ready="kbReady=$event"/>
+    <div v-else-if="sessionType===3 && chatMessages.length" class="collection">
+      海外藏中国文物 · 大英博物馆、普林斯顿大学艺术博物馆、哈佛艺术博物馆
+    </div>
     <div class="chat-content custom-scrollbar" ref="chatContentRef">
       <div v-if="chatMessages.length === 0" class="welcome">
         <GalleryOpening :mode="sessionType" @ask="useExample">
@@ -13,16 +26,7 @@
             <el-input v-model="userInput" placeholder="想了解哪件藏品，或哪段历史？" :disabled="loading" type="textarea" :rows="3"
               resize="none" @keydown.enter.exact="handleEnterKeyPress" ref="centerInputRef" class="welcome-input" />
 
-            <!-- 添加按钮组：模型选择器和开始提问按钮 -->
             <div class="welcome-button-group">
-              <div class="welcome-model-select-container">
-                <el-select v-model="currentModel" placeholder="选择AI模型" size="large" :disabled="loading"
-                  class="welcome-model-select">
-                  <el-option v-for="model in availableModels" :key="model.value" :label="model.label"
-                    :value="model.value" />
-                </el-select>
-              </div>
-
               <div class="input-actions">
                 <el-button type="primary" size="large" :disabled="loading || !userInput.trim()" @click="sendMessage"
                   class="welcome-button">
@@ -49,30 +53,18 @@
                 <span></span>
                 <span></span>
                 <span></span>
-                <el-button v-if="message.run_id" size="small" @click="stopGenerating" :icon="CircleClose">终止回答</el-button>
               </div>
               <div v-else-if="loading && index === chatMessages.length - 1" class="message-text markdown-body">
-                <!-- 使用更高级的流式输出指示器 -->
-                <div class="streaming-indicator">
-                  <div class="streaming-badge">
-                    <span class="streaming-dot"></span>
-                    正在整理回答
-                  </div>
-                  <!-- 添加终止按钮 -->
-                  <el-button 
-                    class="stop-button" 
-                    type="danger" 
-                    size="small" 
-                    @click="stopGenerating"
-                    :icon="CircleClose">
-                    终止回答
-                  </el-button>
-                </div>
+                <div class="streaming-indicator">正在整理回答</div>
                 <v-md-preview :text="message.content" />
               </div>
               <div v-else class="message-text markdown-body">
                 <v-md-preview :text="message.content" />
-                <!-- 添加复制按钮 -->
+                <div v-if="message.tool === 'empty' && recommendations[sessionType]" class="recommendations">
+                  <p>试试这些馆内收录文物</p>
+                  <button v-for="question in recommendations[sessionType]" :key="question"
+                    :disabled="loading" @click="useExample(question)">{{question}}</button>
+                </div>
                 <div v-if="message.content" class="message-actions">
                   <el-button 
                     class="copy-button" 
@@ -99,18 +91,11 @@
 
     <!-- 输入区域 - 只在有消息时显示 -->
     <div class="chat-input-area" v-if="chatMessages.length > 0">
-      <!-- 添加模型选择器 -->
-      <div class="model-selector">
-        <span class="model-label">选择模型：</span>
-        <el-select v-model="currentModel" placeholder="选择AI模型" size="small" :disabled="loading">
-          <el-option v-for="model in availableModels" :key="model.value" :label="model.label" :value="model.value" />
-        </el-select>
-      </div>
-
       <el-input v-model="userInput" placeholder="想了解哪件藏品，或哪段历史？" :disabled="loading" type="textarea" :rows="2"
         resize="none" @keydown.enter.exact="handleEnterKeyPress" ref="inputRef" />
       <div class="input-actions">
-        <el-button type="primary" :disabled="loading || !userInput.trim()" @click="sendMessage">
+        <el-button v-if="loading" type="primary" @click="stopGenerating" :icon="CircleClose">终止回答</el-button>
+        <el-button v-else type="primary" :disabled="!userInput.trim()" @click="sendMessage">
           发送 <el-icon class="el-icon--right">
             <Position />
           </el-icon>
@@ -119,7 +104,9 @@
     </div>
   </div>
   <PaneDivider v-if="sessionType!==4 && selectedRun" side="right" />
-  <ExecutionDrawer v-if="sessionType!==4 && selectedRun" :key="selectedRun" :rid="selectedRun" @close="closeExecution" />
+  <ExecutionDrawer v-if="sessionType!==4 && selectedRun" :key="selectedRun.run_id"
+    :rid="selectedRun.run_id" :localRun="selectedRun.localRun" :localEvents="selectedRun.localEvents"
+    @stop="stopGenerating" @close="closeExecution" />
 </template>
 
 <script setup>
@@ -133,7 +120,10 @@ import PaneDivider from './PaneDivider.vue'
 import { legacy, frames, accept } from '../../services/stream'
 import { ref, reactive, nextTick, watch, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { chatApi, agentApi } from '../../services/api'
+import { useRouter } from 'vue-router'
+import { chatApi, agentApi, guestApi } from '../../services/api'
+import { isGuest, guestQuota, updateQuota, inviteLogin } from '../../stores/auth'
+import { newGuestSession, saveGuestMessages, recentHistory } from '../../stores/guestSessions'
 // 修改导入，添加更多图标
 import { Position, Document, CircleClose } from '@element-plus/icons-vue'
 
@@ -167,12 +157,17 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['session-created', 'messages-updated'])
+const emit = defineEmits(['session-created', 'messages-updated', 'refresh-quota'])
 
+const router = useRouter()
+const recommendations = {
+  2:['孝端皇后九龙九凤冠有何特色？','介绍一下后母戊青铜方鼎','人面鱼纹彩陶盆是什么年代的？'],
+  3:['大英博物馆的青花瓷算盘架是什么？','普林斯顿大学艺术博物馆的清芬斋墨锭','哈佛艺术博物馆的四蝉玉环'],
+}
 const loading = ref(false)
 const kbId = ref('public')
 const kbConsent = ref(false)
-const kbReady = ref(false)
+const kbReady = ref(isGuest.value)
 const userInput = ref('')
 const chatContentRef = ref(null)
 const inputRef = ref(null)
@@ -185,7 +180,12 @@ let executionTrigger
 const pendingStatus = status => ['queued','running'].includes(status)
 function showExecution(rid,event) {
   executionTrigger = event.currentTarget
-  selectedRun.value = rid
+  const message = chatMessages.find(m => m.type === 'system' && m.run_id === rid)
+  if (isGuest.value && !message?.localEvents) {
+    ElMessage.info('游客执行过程仅在本次浏览中保留，登录后可查看完整历史记录')
+    return
+  }
+  selectedRun.value = message
 }
 function closeExecution() {
   selectedRun.value = null
@@ -199,21 +199,16 @@ watch(()=>props.currentSessionId,()=>{
   abortController.value = null
   loading.value = false
 },{flush:'sync'})
-onUnmounted(()=>abortController.value?.abort())
+onUnmounted(() => {
+  if (abortController.value && chatMessages.at(-1)?.localEvents) stopGenerating()
+  else abortController.value?.abort()
+})
 
 
 // 使用示例问题
 const useExample = (question) => {
   userInput.value = question
-  nextTick(() => {
-    if (centerInputRef.value && typeof centerInputRef.value.focus === 'function') {
-      try {
-        centerInputRef.value.focus()
-      } catch (error) {
-        console.error('聚焦输入框失败:', error)
-      }
-    }
-  })
+  nextTick(() => (centerInputRef.value || inputRef.value)?.focus())
 }
 
 // 滚动到底部
@@ -233,17 +228,6 @@ const handleEnterKeyPress = (e) => {
   e.preventDefault()
   sendMessage();
 }
-
-// 添加一个缓冲区状态，用于临时存储流式响应内容
-const streamBuffer = ref('')
-
-// 添加可用模型列表
-const availableModels = [
-  { label: 'DeepSeek Flash', value: 'deepseek-flash' }
-]
-
-// 当前选择的模型
-const currentModel = ref(availableModels[0].value)
 
 // 复制消息内容
 const copyMessage = (content) => {
@@ -276,6 +260,10 @@ async function followTrace(message, sid, controller, response = null) {
           const event = JSON.parse(frame)
           if (!accept(message,sid,event)) continue
           failures = 0
+          if (message.localEvents) {
+            message.localEvents.push(event)
+            if (event.type === 'run.started') message.localRun.started_at = event.created_at
+          }
           message.step = event.type
           message.stepPayload = event.payload
           if (event.type === 'tool.finished') message.tool = event.payload.status
@@ -287,11 +275,17 @@ async function followTrace(message, sid, controller, response = null) {
           if (['run.completed','run.failed','run.cancelled'].includes(event.type)) {
             message.status = event.type.split('.')[1]
             message.error_code = event.payload.error_code
+            if (message.localRun) {
+              if (message.status === 'failed' && !message.content) message.content = '暂时无法完成回答，请稍后再试。'
+              Object.assign(message.localRun, {status:message.status, ended_at:event.created_at})
+              return
+            }
             break
           }
           message.status = 'running'
         }
       }
+      if (message.localEvents) throw new Error('游客连接已中断')
       const {data} = await agentApi.detail(message.run_id)
       if (controller.signal.aborted || sid !== props.currentSessionId) return
       if (!pendingStatus(data.status)) {
@@ -303,6 +297,7 @@ async function followTrace(message, sid, controller, response = null) {
       failures++
     } catch (e) {
       if (controller.signal.aborted || sid !== props.currentSessionId) return
+      if (message.localEvents) throw e
       if (!pendingStatus(message.status)) return
       failures++
     }
@@ -317,6 +312,18 @@ async function followTrace(message, sid, controller, response = null) {
 
 const stopGenerating = async () => {
   const run = chatMessages.at(-1)
+  if (run?.localEvents) {
+    if (!abortController.value || !pendingStatus(run.status)) return
+    abortController.value.abort()
+    run.status = run.localRun.status = 'cancelled'
+    run.content += '\n\n[用户已终止回答]'
+    run.localEvents.push({v:1, run_id:run.run_id, seq:run.seq+1, created_at:new Date().toISOString(),
+      type:'run.cancelled', payload:{}})
+    loading.value = false
+    saveGuestMessages(run.sid, chatMessages)
+    emit('refresh-quota')
+    return
+  }
   if (run?.run_id && pendingStatus(run.status)) {
     try {
       await agentApi.cancel(run.run_id)
@@ -331,6 +338,8 @@ const stopGenerating = async () => {
 const sendMessage = async () => {
   const content = userInput.value.trim()
   if (!content || loading.value) return
+  const guest = isGuest.value
+  if (guest && Array.from(content).length > 800) return ElMessage.warning('游客提问请控制在 800 字以内')
   if (props.sessionType === 2 && (!kbReady.value || (kbId.value !== 'public' && !kbConsent.value))) {
     ElMessage.warning('请选择知识库并确认个人资料发送授权')
     return
@@ -338,12 +347,15 @@ const sendMessage = async () => {
   loading.value = true
   if (!props.currentSessionId) {
     try {
-      const {data} = await chatApi.createSession('新对话',props.sessionType)
-      if (!data.data?.id) throw new Error()
-      emit('session-created',data.data)
+      const session = guest ? newGuestSession(content.slice(0, 22), props.sessionType)
+        : (await chatApi.createSession('新对话',props.sessionType)).data.data
+      if (guest !== isGuest.value || props.currentSessionId) return
+      if (!session?.id) throw new Error()
+      emit('session-created', session)
       await nextTick()
-    } catch {
+    } catch (error) {
       loading.value = false
+      if (error.response?.status === 401) return
       ElMessage.error('创建会话失败，请稍后再试')
       return
     }
@@ -353,19 +365,43 @@ const sendMessage = async () => {
   const controller = new AbortController()
   abortController.value = controller
   loading.value = true
+  const history = guest && props.sessionType === 1 ? recentHistory(chatMessages) : []
   chatMessages.push({type:'user',content},{type:'system',content:''})
   const message = chatMessages.at(-1)
+  if (guest) Object.assign(message, {
+    sid, seq:0, status:'queued', localEvents:[],
+    localRun:{question:content, session_type:props.sessionType, session_id:sid, status:'running'},
+  })
   userInput.value = ''
   await nextTick()
   scrollToBottom()
 
   try {
     const knowledge = props.sessionType === 2 ? {kb_id:kbId.value, model_consent:kbConsent.value} : {}
-    const {url,options} = chatApi.sendStreamMessage(sid,content,currentModel.value,true,knowledge)
-    options.signal = controller.signal
-    const response = await fetch(url,options)
+    const response = guest
+      ? await guestApi.stream({session_type:props.sessionType, content, history}, controller.signal)
+      : await chatApi.sendStreamMessage(sid, {content, ...knowledge}, controller.signal)
+    if (controller.signal.aborted || sid !== props.currentSessionId) return
+    if (guest) updateQuota({
+      limit:response.headers.get('X-Guest-Limit'), remaining:response.headers.get('X-Guest-Remaining'),
+      reset_at:response.headers.get('X-Guest-Reset-At'),
+    })
     if (!response.ok) {
+      if (response.status === 401 && !guest) return
       const failure = await response.json().catch(()=>({}))
+      if (controller.signal.aborted || sid !== props.currentSessionId) return
+      if (guest) {
+        chatMessages.splice(-2)
+        userInput.value = content
+        if (failure.error?.code === 'guest_quota_exceeded') {
+          updateQuota(failure.error)
+          inviteLogin(router, true)
+        } else {
+          ElMessage.warning(failure.error?.message || (failure.error?.code === 'index_not_ready'
+            ? '公共资料库索引尚未就绪，请稍后再试' : '提问未能发送，请稍后再试'))
+        }
+        return
+      }
       const reason = {
         index_not_ready:'所选知识库的向量索引尚未构建，请更新文档',
         model_consent_required:'请先确认资料发送授权',
@@ -373,9 +409,10 @@ const sendMessage = async () => {
       }[failure.error?.code]
       throw new Error(reason || 'HTTP ' + response.status)
     }
-    if (controller.signal.aborted || sid !== props.currentSessionId) return
     const rid = response.headers.get('X-Run-ID')
+    if (guest && !rid) throw new Error('缺少游客执行记录')
     if (rid) {
+      if (guest) message.localRun.run_id = rid
       Object.assign(message,{run_id:rid,sid,seq:0,status:'queued'})
       await followTrace(message,sid,controller,response)
     } else {
@@ -391,17 +428,21 @@ const sendMessage = async () => {
         loadMessages(data.data.messages)
       }
     }
-    if (sid === props.currentSessionId && !controller.signal.aborted) emit('messages-updated')
+    if (!guest && sid === props.currentSessionId && !controller.signal.aborted) emit('messages-updated')
   } catch (error) {
     if (sid !== props.currentSessionId) return
     if (controller.signal.aborted) {
-      if (!message.run_id && message.content) message.content += '\n\n[用户已终止回答]'
+      if (!guest && !message.run_id && message.content) message.content += '\n\n[用户已终止回答]'
     } else {
+      if (guest) message.status = message.localRun.status = 'failed'
       message.content = message.content || '消息发送失败，请稍后再试。'
       ElMessage.error('发送消息失败: ' + error.message)
     }
   } finally {
     if (abortController.value === controller) {
+      if (guest && props.currentSessionId === sid) {
+        if (!controller.signal.aborted) saveGuestMessages(sid, chatMessages)
+      }
       loading.value = false
       abortController.value = null
       nextTick(scrollToBottom)
@@ -409,68 +450,17 @@ const sendMessage = async () => {
   }
 }
 
-// 改进的Markdown流式处理函数
-const processMarkdownStreaming = (text) => {
-  if (!text) return '';
-
-  // 输入文本拆分为行
-  const lines = text.split('\n');
-
-  // 处理未完成的标题
-  const processedLines = lines.map((line, index, array) => {
-    // 是否为最后一行
-    const isLastLine = index === array.length - 1;
-
-    // 处理标题格式（# 开头的行）
-    if (line.match(/^#{1,6}\s+/)) {
-      // 如果是最后一行且不以换行符结束，可能是未完成的标题
-      if (isLastLine && text[text.length - 1] !== '\n') {
-        // 暂时处理为普通文本，但保留前缀
-        return line;
-      }
-    }
-
-    // 处理代码块（```开头的行）
-    if (line.trim().startsWith('```')) {
-      const codeBlockStart = line.trim();
-
-      // 找出后续是否有对应的代码块结束标记
-      let hasClosing = false;
-      for (let i = index + 1; i < array.length; i++) {
-        if (array[i].trim() === '```') {
-          hasClosing = true;
-          break;
-        }
-      }
-
-      // 如果没有结束标记且当前是最后一行，添加虚拟结束标记
-      if (!hasClosing && isLastLine) {
-        return line + '\n\n```\n<!-- 临时代码块结束标记 -->';
-      }
-    }
-
-    // 处理无序列表项（可能未完成）
-    if (line.match(/^[*\-+]\s+/)) {
-      // 确保列表项格式正确
-      return line;
-    }
-
-    // 处理有序列表项（可能未完成）
-    if (line.match(/^\d+\.\s+/)) {
-      // 确保列表项格式正确
-      return line;
-    }
-
-    return line;
-  });
-
-  return processedLines.join('\n');
-}
-
 // 对外暴露加载消息的方法
 const loadMessages = (messages) => {
+  if (abortController.value && chatMessages.at(-1)?.localEvents) stopGenerating()
   chatMessages.length = 0
+  userInput.value = ''
   if (!messages?.length) return
+  if (isGuest.value) {
+    chatMessages.push(...messages)
+    nextTick(scrollToBottom)
+    return
+  }
   const answered = new Set(messages.filter(msg=>!msg.is_user && msg.run_id).map(msg=>msg.run_id))
   let pending
   for (const msg of messages) {
@@ -521,14 +511,22 @@ watch(() => chatMessages.length, () => {
 .welcome {padding:clamp(20px,6vh,80px) 0 36px}
 .center-search,.chat-input-area {border:1px solid #d6bd97;background:#fffdf8;border-radius:10px;padding:16px 18px;box-shadow:0 8px 28px #713c140a}
 .center-search:focus-within,.chat-input-area:focus-within {border-color:#a65c43}
-.welcome-button-group,.message,.streaming-indicator,.model-selector {display:flex;align-items:center;gap:12px}
-.welcome-button-group {justify-content:space-between;margin-top:5px}
-.welcome-model-select-container,.model-selector .el-select {width:190px;min-width:0}
-.welcome-model-select-container {flex:0 1 190px}
-.input-actions {display:flex;align-items:center;gap:8px;flex:none}
-.model-selector {min-width:0}
-:deep(.el-select__wrapper) {box-shadow:none;background:#f7efe3;border-radius:5px}
-:deep(.el-select__selected-item) {color:#65503c}
+.welcome-button-group,.message,.streaming-indicator {display:flex;align-items:center;gap:12px}
+.welcome-button-group {justify-content:flex-end;margin-top:5px}
+.input-actions {display:flex;align-items:center;justify-content:flex-end}
+.mode-title {justify-content:space-between;gap:6px}
+.quota,.collection {color:#775839;font:13px/1.6 "Microsoft YaHei",sans-serif;letter-spacing:0}
+.quota {white-space:nowrap}
+.quota b {font-weight:400}
+.quota button,.collection button {border:0;background:none;font:inherit;color:var(--cinnabar);cursor:pointer;padding:4px 6px}
+.quota button {margin-left:8px;padding:4px 12px;border:1px solid #d4b88e;border-radius:5px}
+.collection {padding:7px 24px;border-bottom:1px solid #e6d5bb;background:#f6ecdb;display:flex;align-items:center;flex-wrap:wrap}
+.collection button {margin-left:auto;white-space:nowrap}
+.recommendations {display:flex;flex-wrap:wrap;gap:8px;margin:14px 0;font-size:13px;color:#805735}
+.recommendations p {width:100%}
+.recommendations button {max-width:100%;font:inherit;cursor:pointer;white-space:normal;overflow-wrap:anywhere;text-align:left;
+  background:#fcf5e8;color:var(--cinnabar);border:1px solid #dec49f;padding:6px 12px;border-radius:18px}
+.recommendations button:hover {background:#f4e2c7}
 :deep(.el-textarea__inner) {box-shadow:none;padding:0;background:transparent;color:#352d24;font-family:inherit;font-size:16px;line-height:1.7}
 :deep(.el-button--primary) {border-radius:5px;background:var(--cinnabar);border:none;color:white}
 :deep(.el-button--primary:hover) {background:#7d231d}
@@ -541,16 +539,21 @@ watch(() => chatMessages.length, () => {
 :deep(.github-markdown-body) {padding:0;line-height:1.85;color:inherit;background:none;font-size:16px}
 .message-actions,.streaming-indicator {margin:10px 0;font-size:13px;color:var(--cinnabar)}
 .copy-button {color:#755736;background:none;border-color:#decbb0}
-.chat-input-area {display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;margin:12px auto max(20px,env(safe-area-inset-bottom))}
-.chat-input-area .el-textarea {grid-area:1/1/2/3}
-.model-label {display:none}
+.chat-input-area {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;margin:12px auto max(20px,env(safe-area-inset-bottom))}
+
 .typing-indicator {display:flex;align-items:center;gap:4px;padding-top:12px}
 .typing-indicator > span {width:7px;height:7px;background:#b17a44;border-radius:50%;animation:pulse .8s infinite alternate}
 .typing-indicator > span:nth-child(2) {animation-delay:.18s}
 .typing-indicator > span:nth-child(3) {animation-delay:.36s}
 @keyframes pulse {to {opacity:.3;transform:translateY(-4px)}}
 @media(max-width:520px){
-  .welcome-model-select-container,.model-selector .el-select {width:min(165px,45vw)}
+  .welcome {padding-top:10px}
+  .quota,.collection {font-size:12px}
+  .quota b,.collection span {display:none}
+  .quota button {border:0;border-left:1px solid #c5a16b;border-radius:0;margin-left:5px;padding:0 8px}
+  .collection {padding:5px 10px}
+  .chat-input-area {margin:6px auto max(10px,env(safe-area-inset-bottom))}
+  .chat-input-area .el-button {padding-inline:10px}
   .center-search,.chat-input-area {padding:12px}
   .welcome-button {padding:0 13px}
   .assistant-mark {width:25px;height:25px}

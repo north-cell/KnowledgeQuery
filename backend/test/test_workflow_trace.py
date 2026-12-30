@@ -48,9 +48,32 @@ class WorkflowTraceTests(unittest.IsolatedAsyncioTestCase):
         self.llm.async_client.chat.completions.create.reset_mock()
         search.return_value = ([], [])
         result = [chunk async for chunk in self.llm.get_kb_streaming_response(self.messages, **options)]
-        self.assertEqual(result, ['资料不足，未找到相关依据。'])
+        self.assertIn('中国国家博物馆 923 节', ''.join(result))
+        self.assertIn('恕不臆测', ''.join(result))
         self.assertIn(('tool.finished', {'name':'search_docs','status':'empty','hits':0,'documents':[]}), self.events)
         self.llm.async_client.chat.completions.create.assert_not_called()
+
+    async def test_outside_public_collection(self):
+        from core.rag.base import Passage
+        hit = Passage('id', 'source', 'rev', '国博预约', '免费参观', '1', source_type='public_knowledge')
+        question = [{'role': 'user', 'content': '故宫太和殿门票多少钱'}]
+        result = [part async for part in self.llm.get_kb_streaming_response(
+            question, passages=(hit,), retriever=lambda *_: ([hit], []), trace=self.trace)]
+        self.assertIn('恕不臆测', ''.join(result))
+        self.assertIn(('tool.finished', dict(name='search_docs', status='empty', hits=0, documents=[])), self.events)
+        self.llm.async_client.chat.completions.create.assert_not_called()
+
+    async def test_empty_graph_returns_only_collection_notice(self):
+        from core.llm.rag.knowledge_graph import query_preview
+        graph = AsyncMock()
+        graph.execute_query.return_value = []
+        with patch('core.llm.CypherGenerator', return_value=AsyncMock()), patch('core.llm.KnowledgeGraph', return_value=graph):
+            answer = ''.join([p async for p in self.llm.get_kg_streaming_response(self.messages, trace=self.trace)])
+        self.assertIn('哈佛艺术博物馆', answer)
+        self.assertNotIn('请稍后再试', answer)
+        self.assertIn(('tool.finished', dict(name='neo4j.query', status='empty', hits=0, result=query_preview([]))), self.events)
+        self.llm.async_client.chat.completions.create.assert_not_called()
+        graph.close.assert_awaited_once()
 
     async def test_graph_trace(self):
         cypher = SimpleNamespace(generate_cypher=AsyncMock(return_value='MATCH (n) RETURN n LIMIT 1'))

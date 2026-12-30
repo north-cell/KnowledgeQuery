@@ -25,6 +25,11 @@ def public(event):
                 payload=payload)
 
 
+def sse(frame):
+    data = json.dumps(frame, ensure_ascii=False, separators=(',', ':'))
+    return f"id: {frame['seq']}\nevent: {frame['type']}\ndata: {data}\n\n"
+
+
 async def stream(service, uid, rid, after, batch):
     heartbeat = monotonic()
 
@@ -32,8 +37,7 @@ async def stream(service, uid, rid, after, batch):
         frames, done = batch
         for frame in frames:
             after = frame['seq']
-            data = json.dumps(frame, ensure_ascii=False, separators=(',', ':'))
-            yield f"id: {after}\nevent: {frame['type']}\ndata: {data}\n\n"
+            yield sse(frame)
         if done:
             return
         if monotonic() - heartbeat >= 10:

@@ -10,6 +10,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from api import AccountRouter, ChatRouter, KnowledgeBaseRouter, AgentRouter
 from api.agent import run_error
+from api.guest import router as GuestRouter
 from services.agent import RunError, service
 from config.config_info import settings
 from services.knowledgebase import knowledge, KnowledgeError
@@ -48,8 +49,8 @@ app.add_middleware(
                    if origin.strip().startswith(('http://', 'https://'))],
     allow_credentials=True,
     allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    allow_headers=['Authorization', 'Content-Type'],
-    expose_headers=['X-Run-ID'],
+    allow_headers=['Authorization', 'Content-Type', 'X-Guest-Id'],
+    expose_headers=['X-Run-ID', 'X-Guest-Remaining', 'X-Guest-Limit', 'X-Guest-Reset-At'],
 )
 app.add_exception_handler(RunError, run_error)
 app.add_exception_handler(KnowledgeError, run_error)
@@ -64,6 +65,7 @@ async def validation_error(request, exc):
 
 router = APIRouter()
 router.include_router(AccountRouter, prefix='/account', tags=['account'])
+router.include_router(GuestRouter, prefix='/chat/guest', tags=['guest'])
 router.include_router(ChatRouter, prefix='/chat', tags=['chat'])
 router.include_router(KnowledgeBaseRouter, prefix='/knowledgebase', tags=['knowledgebase'])
 if settings.AGENT_ENABLED:

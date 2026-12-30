@@ -12,7 +12,8 @@
     </el-form-item>
     <div class="options"><el-checkbox v-model="rememberMe">记住手机号</el-checkbox></div>
     <el-button native-type="submit" type="primary" :loading="loading" class="action">登录</el-button>
-    <p class="switch">还没有账号？<router-link to="/register">立即注册</router-link></p>
+    <router-link class="guest-entry" to="/chat">暂不登录，先以游客身份体验</router-link>
+    <p class="switch">还没有账号？<router-link :to="{path:'/register', query:$route.query}">立即注册</router-link></p>
   </el-form>
 </template>
 
@@ -20,12 +21,13 @@
 import { ref, reactive } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
+import { setAccount, readStorage, saveStorage } from '../stores/auth'
 import { accountApi } from '../services/api'
 
 const router = useRouter()
 const loginFormRef = ref(null)
 const loading = ref(false)
-const savedPhone = localStorage.getItem('rememberedPhone') || ''
+const savedPhone = readStorage('rememberedPhone') || ''
 const rememberMe = ref(Boolean(savedPhone))
 
 const loginForm = reactive({
@@ -54,17 +56,11 @@ const handleLogin = async () => {
         const response = await accountApi.login(loginForm)
         
         if (response.data.code === 200) {
-          if (rememberMe.value) localStorage.setItem('rememberedPhone', loginForm.phone_number)
-          else localStorage.removeItem('rememberedPhone')
-          const userData = response.data.data
-          localStorage.setItem('token', userData.access_token)
-          localStorage.setItem('user', JSON.stringify({
-            userId: userData.user_id,
-            name: userData.name,
-            phone: userData.phone_number
-          }))
-          
-          const enter = () => router.push('/chat')
+          saveStorage('rememberedPhone', rememberMe.value ? loginForm.phone_number : null)
+          setAccount(response.data.data)
+          const {redirect} = router.currentRoute.value.query
+          const safe = typeof redirect === 'string' && /^\/(?![\\/])/.test(redirect)
+          const enter = () => router.push(safe ? redirect : '/chat')
           if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
             await document.startViewTransition(enter).updateCallbackDone
           } else {

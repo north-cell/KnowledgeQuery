@@ -2,6 +2,7 @@
   <div class="web-container" :class="{'is-resizing':resizing}" :style="paneStyles">
     <!-- 侧边栏组件 -->
     <ChatSidebar 
+      :key="isGuest"
       :currentSessionId="currentSessionId"
       :chatSessions="chatSessions"
       :sidebarCollapsed="sidebarCollapsed"
@@ -24,12 +25,14 @@
 
     <!-- 主对话组件 -->
     <ChatMain 
+      :key="isGuest ? 'local' : 'cloud'"
       ref="chatMainRef"
       :currentSessionId="currentSessionId"
       :sidebarCollapsed="sidebarCollapsed"
       :sessionType="currentSessionType"
       @session-created="handleSessionCreated"
       @messages-updated="handleMessagesUpdated"
+      @refresh-quota="refreshQuota"
     />
   </div>
 </template>
@@ -38,7 +41,9 @@
 import { ref, onMounted, onUnmounted, computed, provide, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
-import { chatApi } from '../services/api'
+import { chatApi, guestApi } from '../services/api'
+import { isGuest, token, setAccount, readStorage, saveStorage, updateQuota, guestQuota } from '../stores/auth'
+import { guestSessions, persistGuestSessions } from '../stores/guestSessions'
 import ChatSidebar from '../components/chat/ChatSidebar.vue'
 import ChatMain from '../components/chat/ChatMain.vue'
 import PaneDivider from '../components/chat/PaneDivider.vue'
@@ -48,7 +53,8 @@ import { Expand } from '@element-plus/icons-vue'
 const router = useRouter()
 const chatMainRef = ref(null)
 const currentSessionId = ref(null)
-const chatSessions = ref([])
+const cloudSessions = ref([])
+const chatSessions = computed(() => isGuest.value ? guestSessions : cloudSessions.value)
 const narrow = matchMedia('(max-width: 768px)')
 const sidebarCollapsed = ref(narrow.matches)
 const viewportWidth = ref(window.innerWidth)
@@ -61,7 +67,7 @@ const centerMin = 400
 const leftLimit = 480
 
 function savedWidth(key, fallback, min) {
-  const value = Number(localStorage.getItem(key))
+  const value = Number(readStorage(key))
   return Number.isFinite(value) && value >= min ? value : fallback
 }
 const leftPreference = ref(savedWidth('chat-sidebar-width', 254, leftMin))
@@ -103,8 +109,8 @@ provide('chat-pane-layout', {
   right: {width:rightWidth, min:rightMin, max:rightMax},
   rightPaneCount, resizing, setPaneWidth
 })
-watch(leftPreference, value => localStorage.setItem('chat-sidebar-width', String(value)))
-watch(rightPreference, value => localStorage.setItem('chat-right-width', String(value)))
+watch(leftPreference, value => saveStorage('chat-sidebar-width', String(value)))
+watch(rightPreference, value => saveStorage('chat-right-width', String(value)))
 
 function measureViewport() {
   viewportWidth.value = window.innerWidth
@@ -120,7 +126,7 @@ onUnmounted(() => narrow.removeEventListener('change', resizeSidebar))
 
 // 计算当前会话类型
 const currentSessionType = computed(() => {
-  if (!currentSessionId.value) return 1
+  if (!currentSessionId.value) return isGuest.value ? 2 : 1
   const currentSession = chatSessions.value.find(s => s.id === currentSessionId.value)
   return currentSession?.type || 1
 })
@@ -138,8 +144,12 @@ const restoreSidebar = () => {
 // 处理会话切换
 const handleSessionSwitch = async (sessionId) => {
   if (narrow.matches) sidebarCollapsed.value = true
-  if (currentSessionType.value === 4) return
+  if (isGuest.value) {
+    chatMainRef.value.loadMessages(guestSessions.find(s => s.id === sessionId)?.messages)
+    return
+  }
   chatMainRef.value.loadMessages([])
+  if (currentSessionType.value === 4) return
   try {
     const response = await chatApi.getSession(sessionId)
     
@@ -154,22 +164,16 @@ const handleSessionSwitch = async (sessionId) => {
       }
     }
   } catch (error) {
-    console.error('加载会话消息失败:', error)
+    if (error.response?.status === 401) return
     ElMessage.error('加载会话消息失败')
   }
 }
 
 // 处理会话创建
 const handleSessionCreated = (newSession) => {
-  // 添加新会话到列表，确保包含类型信息
-  chatSessions.value.unshift({
-    id: newSession.id,
-    title: newSession.title,
-    type: newSession.type || 1,
-    created_at: newSession.created_at,
-    updated_at: newSession.updated_at
-  })
-  
+  chatSessions.value.unshift(newSession)
+  if (isGuest.value) persistGuestSessions()
+
   // 将当前会话ID设置为新会话ID
   currentSessionId.value = newSession.id
   if (narrow.matches) sidebarCollapsed.value = true
@@ -181,7 +185,9 @@ const handleSessionCreated = (newSession) => {
 // 处理会话删除
 const handleSessionDeleted = (sessionId) => {
   // 从会话列表中删除
-  chatSessions.value = chatSessions.value.filter(s => s.id !== sessionId)
+  const index = chatSessions.value.findIndex(s => s.id === sessionId)
+  if (index >= 0) chatSessions.value.splice(index, 1)
+  if (isGuest.value) persistGuestSessions()
   
   // 如果删除的是当前会话，清空消息并重置当前会话ID
   if (currentSessionId.value === sessionId) {
@@ -195,49 +201,72 @@ const handleSessionRenamed = ({ id, title }) => {
   const session = chatSessions.value.find(s => s.id === id)
   if (session) {
     session.title = title
+    if (isGuest.value) persistGuestSessions()
   }
 }
 
 // 处理消息更新
 const handleMessagesUpdated = async () => {
-  await loadChatSessions()  // 刷新会话列表
+  if (!isGuest.value) await loadChatSessions()
 }
 
 // 加载所有聊天会话
 const loadChatSessions = async () => {
   try {
+    const account = token.value
     const response = await chatApi.getSessions()
+    if (token.value !== account) return
     if (response.data && response.data.data) {
       // 确保所有会话都有类型字段，默认为1
-      chatSessions.value = response.data.data.map(session => ({
+      cloudSessions.value = response.data.data.map(session => ({
         ...session,
         type: session.type || 1
       }))
     }
   } catch (error) {
-    console.error('获取聊天会话列表失败:', error)
+    if (error.response?.status === 401) return
     ElMessage.error('获取会话列表失败')
   }
 }
 
-// 退出登录
 const handleLogout = () => {
-  localStorage.removeItem('token')
-  localStorage.removeItem('user')
-  router.push('/login')
-  ElMessage.success('已退出登录')
+  setAccount(null)
+  router.replace('/chat')
+  ElMessage.success('已退出登录，当前为游客体验模式')
 }
 
-onMounted(async () => {
-  // 检查用户是否已登录
-  if (!localStorage.getItem('token')) {
-    router.push('/login')
-    return
+async function refreshQuota() {
+  if (!isGuest.value) return
+  const previous = guestQuota.value
+  try {
+    const {data} = await guestApi.quota()
+    if (previous === guestQuota.value) updateQuota(data)
+  } catch {
+    ElMessage.warning('暂时无法读取今日体验次数')
   }
-  
-  // 加载会话列表
+}
+
+watch(() => guestQuota.value.resetAt, (resetAt, _, onCleanup) => {
+  const delay = Date.parse(resetAt) - Date.now()
+  if (delay > 0) {
+    const timer = setTimeout(refreshQuota, delay + 100)
+    onCleanup(() => clearTimeout(timer))
+  }
+}, {immediate:true})
+
+watch(isGuest, () => {
+  currentSessionId.value = null
+  cloudSessions.value = []
+  sidebarCollapsed.value = narrow.matches
+  if (isGuest.value) refreshQuota()
+  else loadChatSessions()
+})
+
+onMounted(async () => {
+  window.addEventListener('focus', refreshQuota)
+  if (isGuest.value) return refreshQuota()
   await loadChatSessions()
-  
+  if (isGuest.value) return
   // 加载最近的聊天会话
   if (!currentSessionId.value && chatSessions.value.length) {
     const sid = router.currentRoute.value.query.sid
@@ -246,6 +275,7 @@ onMounted(async () => {
     if (currentSessionId.value) await handleSessionSwitch(currentSessionId.value)
   }
 })
+onUnmounted(() => window.removeEventListener('focus', refreshQuota))
 </script>
 
 <style scoped>

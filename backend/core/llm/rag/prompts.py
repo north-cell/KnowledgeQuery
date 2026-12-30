@@ -41,7 +41,7 @@ CYPHER_GENERATION_SYSTEM_PROMPT = f"""
 规则：
 1. 仅使用提供的属性
 2. 不要使用未在schema中定义的属性
-3. 如果无法基于提供的schema生成Cypher语句，向用户解释原因
+3. 如果问题超出图谱范围（如门票、预约等参观服务），或无法基于提供的schema生成查询，只返回 MATCH (n) RETURN n LIMIT 0
 4. 每个查询必须返回结果
 5. 生成的Cypher语句必须严格遵循schema中定义的属性
 6. 查询时注意属性的存在性

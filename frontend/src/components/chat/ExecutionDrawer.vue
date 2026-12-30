@@ -5,12 +5,14 @@ import { accept, frames, trusted } from '../../services/stream'
 import { describe, stage, toolLabel } from '../../services/stages'
 import GraphResult from './GraphResult.vue'
 
-const props = defineProps({rid:{type:String,required:true},standalone:Boolean})
-const emit = defineEmits(['close'])
+const props = defineProps({rid:{type:String,required:true},standalone:Boolean,localRun:Object,localEvents:Array})
+const emit = defineEmits(['close','stop'])
 const controller = new AbortController()
 const { signal } = controller
-const run = ref({})
-const events = ref([])
+const remoteRun = ref({})
+const remoteEvents = ref([])
+const run = computed(() => props.localRun ?? remoteRun.value)
+const events = computed(() => props.localEvents ?? remoteEvents.value)
 const error = ref('')
 const expired = ref(false)
 const stopping = ref(false)
@@ -33,7 +35,7 @@ function escape(event) { if (event.key === 'Escape') close() }
 onMounted(()=>{
   closeButton.value?.focus()
   window.addEventListener('keydown',escape)
-  follow()
+  if (!props.localEvents) follow()
 })
 onUnmounted(()=>{
   controller.abort()
@@ -44,7 +46,7 @@ async function refresh() {
   const {data} = await agentApi.detail(props.rid)
   if (signal.aborted) return
   cursor.sid = data.session_id
-  run.value = data
+  remoteRun.value = data
 }
 
 async function follow() {
@@ -94,6 +96,7 @@ async function follow() {
 }
 
 async function stop() {
+  if (props.localEvents) return emit('stop')
   stopping.value = true
   try {
     await agentApi.cancel(props.rid)
@@ -147,7 +150,7 @@ async function stop() {
         </li>
       </ol>
       <article v-if="standalone && run.content"><h3>最终回答</h3>{{ run.content }}</article>
-      <footer>本地时间 · 执行事件保留 24 小时</footer>
+      <footer>本地时间 · {{ localEvents ? '游客执行过程仅在本次浏览中保留' : '执行事件保留 24 小时' }}</footer>
     </div>
   </aside>
 </template>
@@ -157,6 +160,7 @@ async function stop() {
 header {flex:none;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:20px 24px 12px;background:#fffaf0;border-bottom:1px solid #decaab;color:var(--cinnabar);font:600 19px var(--song)}
 .drawer-scroll {flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:20px 24px 24px}
 .close {border:0;background:transparent;color:inherit;font-size:24px;cursor:pointer}
+.drawer-scroll .notice {display:block;min-height:0;background:none}
 .mode {font-size:12px;color:#8f6a43;letter-spacing:2px;margin:0 0 8px}
 h2 {font:600 20px/1.5 var(--song);margin:0 0 16px}
 .run-summary {display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:12px 0;border-block:1px solid #e0cdb0}
@@ -187,5 +191,11 @@ article {white-space:pre-wrap;line-height:1.8}
 .standalone {width:min(780px,100%);max-width:780px;height:100dvh;margin:auto;border-left:0}
 @media(max-width:1000px){
   .execution-drawer:not(.standalone) {position:fixed;inset:auto 0 0;width:100%;max-height:64dvh;border-radius:20px 20px 0 0;box-shadow:0 -8px 40px #16201f26;z-index:1100}
+}
+@media(max-width:520px){
+  .drawer-scroll {padding:14px 16px}
+  .timeline li {grid-template-columns:1fr}
+  .timeline-time {margin-left:15px}
+  .timeline-detail {min-width:0}
 }
 </style>

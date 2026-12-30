@@ -79,7 +79,9 @@ defineProps({ register: Boolean })
   box-shadow:inset 0 0 0 3px #9c3025,inset 0 0 0 4px #edc18c70,0 6px 15px #7b200e14; transition:transform .25s,filter .25s }
 .entry .action:hover { transform:translateY(-2px); filter:brightness(1.08) }
 .entry .options { margin:-10px 0 22px; display:flex; gap:5px; align-items:center; font-size:14px; flex-wrap:wrap; }
-.entry .switch { text-align:center; margin-top:28px; color:#716257; font-size:14px }
+.entry .guest-entry {display:block;margin-top:13px;padding:9px 6px;border:1px solid #d5b88b;border-radius:5px;text-align:center;font:16px/1.5 var(--song);background:#fffaf0}
+.entry .guest-entry:hover {background:#f6ebd9;text-decoration:none}
+.entry .switch { text-align:center; margin-top:18px; color:#716257; font-size:14px }
 .entry .switch a { margin-left:10px; font-weight:600 }
 .entry .switch a::after { content:'→'; margin-left:6px; display:inline-block; transition:transform .25s }
 .entry .switch a:hover::after { transform:translateX(5px) }
@@ -122,5 +124,15 @@ defineProps({ register: Boolean })
   .entry .el-input__inner { font-size:16px }
   .entry .switch { margin-top:20px }
   .entry .options,.entry .el-checkbox__label { font-size:13px }
+}
+@media(max-width:520px) and (max-height:740px){
+  .painting {height:21svh}
+  .paper {padding:26px 32px;min-height:79svh}
+  .crest {width:120px;margin-bottom:6px}
+  .entry h1 {font-size:24px;margin-bottom:12px}
+  .entry .el-form-item {margin-bottom:18px}
+  .entry .el-form-item__label {margin-bottom:4px}
+  .entry .options {margin-bottom:12px}
+  .entry .switch {margin-top:10px}
 }
 </style>

@@ -6,6 +6,8 @@ class Settings(BaseSettings):
     AGENT_DEMO: bool = False
     AGENT_DECISION_MODE: Literal["native", "json"] = "native"
     AGENT_ENABLED: bool = True
+    GUEST_DAILY_LIMIT: int = 10
+    GUEST_IP_DAILY_LIMIT: int = 50
     DEV_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     # 数据库配置
     MYSQL_IP: str
