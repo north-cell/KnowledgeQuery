@@ -9,11 +9,12 @@ const harvard = 'https://nrs.hvrd.art/urn-3:HUAM:34?width=3000&height=3000'
 const bm = 'https://media.britishmuseum.org/item.jpg'
 
 test('media and museum page allowlists stay separate, including extensionless images', () => {
-  for (const url of [harvard, bm, 'https://media.artmuseum.princeton.edu/art', bm.padEnd(400,'a')]) {
+  for (const url of [harvard, bm, 'https://nrs.hvrd.art:443/x', 'https://media.artmuseum.princeton.edu/art', bm.padEnd(400,'a')]) {
     assert.ok(trustedImage(url))
     assert.equal(trusted(url), false)
   }
   for (const url of [null, 'https://github.com/file', 'javascript:alert(1)', 'http://nrs.hvrd.art',
+    'https://nrs.hvrd.art:8443/x', 'https://nrs.hvrd.art/x\x00', 'https://nrs.hvrd.art/x\x1f',
     'https://user:pass@nrs.hvrd.art', 'https://@nrs.hvrd.art', 'https://nrs.hvrd.art.example.com',
     'https://www.britishmuseum.org', 'https://[', harvard.padEnd(401,'x')]) assert.equal(trustedImage(url), false)
 })
@@ -62,6 +63,36 @@ test('graph loads deduplicate across drawer, history and local fallback', async 
   assert.equal(c.entries.size,0)
   await c.loadGraph('r')
   assert.equal(count,2)
+})
+
+test('stream replay keeps the rendered result when detail reorders IDs or fills in Cypher', async () => {
+  const result = {nodes:[{id:'r'},{id:'m'}], relationships:[{id:'a'},{id:'b'}]}
+  const reordered = {nodes:[{id:'m'},{id:'r'}], relationships:[{id:'b'},{id:'a'}]}
+  const cypher = 'MATCH (n) RETURN n'
+  const c = createGraphCache(async () => ({data:{status:'completed',graph:{cypher,result:reordered}}}))
+  const streamed = {result}
+  c.seedGraph('run',streamed)
+  assert.strictEqual(c.seedGraph('run',{result:reordered}),streamed)
+  const detail = await c.loadDetail('run')
+  assert.equal(detail.graph.cypher,cypher)
+  assert.strictEqual(detail.graph.result,result)
+  assert.strictEqual(c.entries.get('run').graph.result,result)
+  assert.strictEqual(c.seedGraph('run',{cypher,result:reordered}),detail.graph)
+  assert.strictEqual(await c.loadGraph('run'),detail.graph)
+})
+
+test('different node IDs, relationship IDs or queries replace the snapshot', () => {
+  const c = createGraphCache()
+  const result = {nodes:[{id:'r'}],relationships:[{id:'a'}]}
+  for (const next of [
+    {cypher:'A',result:{...result,nodes:[{id:'m'}]}},
+    {cypher:'A',result:{...result,relationships:[{id:'b'}]}},
+    {cypher:'B',result:structuredClone(result)}
+  ]) {
+    c.seedGraph('run',{cypher:'A',result})
+    c.seedGraph('run',next)
+    assert.strictEqual(c.entries.get('run').graph,next)
+  }
 })
 
 test('cache retries, late responses cannot repopulate an old session', async () => {

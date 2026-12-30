@@ -35,9 +35,10 @@ class GraphImages(unittest.IsolatedAsyncioTestCase):
         self.session.execute_read.side_effect = execute
 
     def test_image_hosts(self):
-        for url in (BM, PU, HU, HU.upper(), BM.ljust(400, 'a')):
+        for url in (BM, PU, HU, HU.upper(), 'https://nrs.hvrd.art:443/x', BM.ljust(400, 'a')):
             self.assertEqual(is_trusted_image_url(url), url)
         for url in (None, {}, 'javascript:alert(0)', 'https://github.com/x', 'http://nrs.hvrd.art/x',
+                    'https://nrs.hvrd.art:8443/x', HU + '\x00', HU + '\x1f',
                     'https://nrs.hvrd.art.bad.com', 'https://www.britishmuseum.org/',
                     'https://a:b@nrs.hvrd.art', 'https://@nrs.hvrd.art', 'https://[', HU.ljust(401, 'a')):
             self.assertIsNone(is_trusted_image_url(url))

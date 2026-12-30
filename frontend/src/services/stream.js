@@ -39,11 +39,11 @@ export function trusted(value) {
 const imageHosts = new Set(['media.britishmuseum.org', 'media.artmuseum.princeton.edu', 'nrs.hvrd.art'])
 
 export function trustedImage(value) {
-  if (typeof value !== 'string' || value.length > 400 || /[\s\\]/.test(value) ||
+  if (typeof value !== 'string' || value.length > 400 || /[\x00-\x20\\]/.test(value) ||
       !/^https:\/\/[^/@?#]+(?:[/?#]|$)/i.test(value)) return false
   try {
     const url = new URL(value)
-    return url.protocol === 'https:' && !url.username && !url.password && url.port !== '0' &&
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
       imageHosts.has(url.hostname)
   } catch { return false }
 }

@@ -167,6 +167,7 @@ function selectNode(id, center = false) {
 // A transparent tap surface lets the browser own pan-y even over a draggable
 // node. Native clicks are cancelled on swipe and forwarded as Cytoscape taps.
 function tapLocked(event) {
+  if (!graph) return
   const box = event.currentTarget.getBoundingClientRect()
   const x = event.clientX - box.left, y = event.clientY - box.top
   const node = graph.nodes().toArray().reverse().find(node => {
@@ -213,7 +214,8 @@ function initializeGraph() {
   })
   graph.on('dragpan scrollzoom pinchzoom', () => { autoFit = false })
   resetLayout()
-  if (props.focusNode) selectNode(props.focusNode)
+  const active = props.focusNode || selection.value
+  if (active) selectNode(active)
   let wide = graph.width() > graph.height() * 1.3
   observer = new ResizeObserver(() => {
     graph?.resize()

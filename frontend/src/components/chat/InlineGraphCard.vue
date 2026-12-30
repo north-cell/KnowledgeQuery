@@ -91,7 +91,10 @@ onBeforeUnmount(() => close(false))
           <path d="M6 15 11 7m2 0 5 8M8 18h8"/><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/>
         </svg>
         <h3>文物关系图谱</h3>
-        <span v-if="nodes" class="counts">{{nodes}} 节点 · {{edges ?? 0}} 关系</span>
+        <span v-if="nodes" class="counts">
+          <template v-if="result?.truncated">已展示核心 {{nodes}} 节点</template>
+          <template v-else>{{nodes}} 节点 · {{edges ?? 0}} 关系</template>
+        </span>
         <template v-if="!expanded && !inDrawer">
           <button @click="cache.expand(id)">展开图谱 ▾</button>
           <button class="explore" @click="explore">全屏</button>
@@ -116,7 +119,7 @@ onBeforeUnmount(() => close(false))
       </template>
       <Teleport to="body">
         <dialog v-if="fullscreen" ref="dialog" class="graph-dialog" aria-label="全屏探索文物关系图谱" @cancel.prevent="close()">
-          <header><h3>文物关系图谱</h3><span v-if="nodes" class="counts">{{nodes}} 节点 · {{edges}} 关系</span>
+          <header><h3>文物关系图谱</h3><span v-if="nodes" class="counts">{{nodes}} 节点 · {{edges ?? 0}} 关系</span>
             <button autofocus aria-label="退出全屏" @click="close()">×</button>
           </header>
           <GraphResult v-if="ready && dialogOpen" mode="fullscreen" :result="result" :focus-node="focusNode"

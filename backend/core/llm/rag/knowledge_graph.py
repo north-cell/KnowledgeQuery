@@ -23,13 +23,13 @@ RETURN elementId(r) AS rid, collect(DISTINCT i.img_url) AS urls
 
 
 def is_trusted_image_url(value: Any) -> str | None:
-    if not isinstance(value, str) or len(value) > 400 or re.search(r'[\s\\]', value):
+    if not isinstance(value, str) or len(value) > 400 or re.search(r'[\x00-\x20\\]', value):
         return None
     try:
         parsed = urlsplit(value)
         if (parsed.scheme == 'https' and parsed.hostname in TRUSTED_IMAGE_HOSTS
                 and parsed.username is None and parsed.password is None
-                and parsed.port != 0):
+                and parsed.port in (None, 443)):
             return value
     except ValueError:
         pass

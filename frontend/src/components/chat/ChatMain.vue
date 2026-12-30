@@ -186,8 +186,7 @@ function revealGraph(node) {
 function receiveGraph(message, graph) {
   if (!graph) return
   const first = !message.localGraph?.result?.nodes?.length
-  message.localGraph = graph
-  graphCache.seedGraph(message.run_id, graph)
+  message.localGraph = graphCache.seedGraph(message.run_id, graph)
   if (first && graph.result?.nodes?.length) {
     graphCache.expand(message.run_id)
     nextTick(scrollToBottom)
