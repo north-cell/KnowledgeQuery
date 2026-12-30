@@ -47,3 +47,6 @@ a:hover { text-decoration:underline; text-underline-offset:4px }
 .palace-invite .el-message-box__title {color:var(--cinnabar);font:600 21px var(--song);letter-spacing:2px}
 .palace-invite .el-message-box__content {color:#644833;padding-block:12px 22px;border-top:1px solid #dfc9a5}
 .palace-invite .el-button--primary {background:var(--cinnabar);border-color:var(--cinnabar)}
+
+.el-message {max-width:calc(100vw - 24px)}
+.el-message .el-message__content {overflow-wrap:anywhere;line-height:1.5}

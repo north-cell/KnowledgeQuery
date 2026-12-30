@@ -1,4 +1,5 @@
 import asyncio
+from core.rag.citations import build_graph_evidence
 import os
 import tempfile
 import unittest
@@ -8,7 +9,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from core.databases import engine, ChatSession, ChatMessage, User
 from core.databases.migrate_agent import migrate
-from core.databases.agent import Run, Event, Evidence, Document
+from core.databases.agent import Run, Event, Evidence, Document, RunGraph
 from core.databases.knowledge import RunKnowledge
 from services.knowledgebase import KnowledgeService, KnowledgeError
 from core.rag.documents import parse_document
@@ -35,8 +36,9 @@ class Runs(unittest.IsolatedAsyncioTestCase):
             db.add(User(phone_number='13900000001', password='legacy',
                         name='旧用户', id_number='123456789012345678'))
         with cls.engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE `user` MODIFY COLUMN `password` VARCHAR(32) NOT NULL")
             conn.exec_driver_sql("ALTER TABLE `user` MODIFY COLUMN `id_number` VARCHAR(18) NOT NULL COMMENT '身份证号'")
-        for table in (RunKnowledge, Evidence, Event, Run, Document):
+        for table in (RunKnowledge, RunGraph, Evidence, Event, Run, Document):
             table.__table__.drop(cls.engine)
         with cls.engine.begin() as conn:
             conn.execute(text('DELETE FROM agent_schema_versions'))
@@ -358,12 +360,28 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(db.get(ChatSession, sid).title, '青松计划预算')
                 self.assertIsNotNone(db.get(RunKnowledge, (rid, kid)))
                 self.assertIsNone(db.get(Run, rid).answer_json)
+            detail = self.service.detail(1, rid)
+            self.assertEqual(detail['evidence'][0]['source_id'], doc.id)
+            self.assertNotRegex(str(detail['usage']), '记录.txt|123元')
+            with patch.object(router, 'decide', return_value=('青松', 'personal_kb', '指定', False)):
+                expired = start('personal_kb', kid, True)
+                await self.service.tasks[expired]
+            self.expire(expired)
             kb.delete(1, kid, doc.id)
+            for run_id in (expired, rid):
+                item = self.service.detail(1, run_id)['evidence'][0]
+                self.assertEqual(item['excerpt'], '原文已移除')
+                self.assertFalse(item['urls'])
+                with self.db() as db:
+                    msg = history(db, sid)[db.get(Run, run_id).assistant_message_id]
+                    self.assertEqual(msg['evidence'], [item])
             frames, _ = self.service.read(1, rid, 0)
+            self.assertEqual(next(e['payload'] for e in frames if e['type'] == 'evidence.ready')
+                             ['evidence'][0]['excerpt'], '原文已移除')
             payload = next(e['payload'] for e in frames if e['type'] == 'tool.finished')
             self.assertEqual(payload['documents'][0]['text'], '原文已移除')
             with patch.object(router, 'decide', return_value=('青松', 'both', '跨馆', False)), \
-                    patch.object(router, 'search_graph', return_value=[dict(name='青松')]), \
+                    patch.object(router, 'search_graph', return_value=build_graph_evidence(dict(rows=[dict(name='青松')]))), \
                     patch.object(kb, 'snapshot', wraps=kb.snapshot) as snapshot:
                 rid = start('auto')
                 await self.service.tasks[rid]
@@ -412,6 +430,9 @@ class Runs(unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
 
         async def fake(messages, model=None, trace=None):
+            preview = dict(rows=[dict(total_count=4)])
+            await trace('tool.finished', name='neo4j.query', status='ok', cypher='RETURN 4', result=preview)
+            await trace('evidence.ready', evidence=build_graph_evidence(preview))
             await trace('answer.started')
             yield '已经输出的内容'
             started.set()
@@ -424,6 +445,9 @@ class Runs(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.service.cancel(1,rid)['status'],'cancelled')
             await asyncio.gather(task,return_exceptions=True)
         self.assertTrue(task.cancelled())
+        detail = self.service.detail(1, rid)
+        self.assertEqual(detail['graph']['cypher'], 'RETURN 4')
+        self.assertEqual(detail['evidence'][0]['ref'], '1')
         self.assertIn('已经输出的内容',self.service.detail(1,rid)['content'])
         events,done = self.service.read(1,rid,0)
         self.assertTrue(done)
@@ -483,6 +507,79 @@ class Runs(unittest.IsolatedAsyncioTestCase):
         detail = self.service.detail(1,rid)
         self.assertEqual(bool(detail['evidence']), detail['status']=='completed')
         self.assertEqual(bool(detail['content']), detail['status']=='completed')
+
+    def test_migrate_and_login_upgrade(self):
+        import hashlib
+        from sqlalchemy import inspect
+        from services.account import login_user, register_user
+
+        migrate(self.engine)
+        migrate(self.engine)
+        schema = inspect(self.engine)
+        field = next(c for c in schema.get_columns('user') if c['name'] == 'password')
+        self.assertEqual(field['type'].length, 128)
+        self.assertFalse(field['nullable'])
+        self.assertEqual(schema.get_foreign_keys('run_graphs')[0]['options']['ondelete'], 'CASCADE')
+        with self.db() as db:
+            self.assertEqual(db.scalar(text('SELECT max(version) FROM agent_schema_versions')), 5)
+            register_user(db, '13900000004', 'abcdef', '新用户')
+            self.assertTrue(db.query(User).filter_by(phone_number='13900000004').one().password.startswith('$2b$12$'))
+            phone = '13900000003'
+            db.add(User(phone_number=phone, name='旧账号', password=hashlib.md5(b'old').hexdigest()))
+            db.commit()
+            login_user(db, phone, 'old')
+        with self.db() as db:
+            self.assertTrue(db.query(User).filter_by(phone_number=phone).one().password.startswith('$2b$12$'))
+            login_user(db, phone, 'old')
+
+    def expire(self, rid):
+        from datetime import timedelta
+        with self.db.begin() as db:
+            db.get(Run, rid).started_at -= timedelta(hours=25)
+        self.service.purge()
+        with self.db() as db:
+            self.assertFalse(db.query(Event).filter_by(run_id=rid).count())
+
+    async def test_history_survives_event_purge(self):
+        from main import app
+        from core.auth.jwt import TokenData, get_current_user
+        from core.llm import router
+        from services.agent import service, history
+        from httpx import AsyncClient, ASGITransport
+
+        async def answer(*args, **kwargs):
+            trace = args[3]
+            await trace('query.rewritten', original='它', rewritten='鼎', changed=True)
+            await trace('route.decided', source_mode='auto', route='overseas_kg',
+                        sources=['overseas_kg'], reason='海外', fallback=False)
+            preview = dict(nodes=[dict(id='a', labels=['CulturalRelic'], properties=dict(name='鼎'))])
+            await trace('tool.finished', name='cypher.generate', status='ok', cypher='MATCH (n) RETURN n')
+            await trace('tool.finished', name='neo4j.query', status='ok', result=preview)
+            await trace('evidence.ready', evidence=build_graph_evidence(preview))
+            yield '鼎[1]'
+
+        with self.db.begin() as db:
+            db.get(ChatSession, self.sid).type = 5
+        with patch.object(router, 'answer_stream', answer):
+            rid = self.service.create(1, self.sid, '它', 'ttl', 'test', legacy=True)['run_id']
+            await self.service.tasks[rid]
+        self.expire(rid)
+        app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=1)
+        self.addCleanup(app.dependency_overrides.clear)
+        with patch.object(service, 'db', self.db):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
+                url = '/v1/api/agent/runs/' + rid
+                self.assertEqual((await client.get(url + '/events')).status_code, 410)
+                detail = (await client.get(url)).json()
+        self.assertEqual(detail['graph']['result']['nodes'][0]['id'], 'a')
+        self.assertEqual(detail['evidence'][0]['source_id'], 'kg:a')
+        self.assertTrue(detail['usage']['has_graph'])
+        self.assertEqual(detail['usage']['evidence_count'], 1)
+        self.assertEqual(detail['usage']['rewritten_query'], '鼎')
+        with self.db() as db:
+            msg = history(db, self.sid)[db.get(Run, rid).assistant_message_id]
+            self.assertEqual(msg['evidence'], detail['evidence'])
+            self.assertEqual(msg['usage'], detail['usage'])
 
     async def test_recovery_and_expiry(self):
         from datetime import datetime, timezone, timedelta

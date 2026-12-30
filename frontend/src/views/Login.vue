@@ -18,6 +18,7 @@
 </template>
 
 <script setup>
+import { accountError } from '../services/accountError'
 import { ref, reactive } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
@@ -42,7 +43,8 @@ const rules = reactive({
   ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, message: '密码长度不能少于6位', trigger: 'blur' }
+    { validator: (_, value, done) => done(new TextEncoder().encode(value).length > 72
+      ? new Error('密码的 UTF-8 编码不能超过 72 字节') : undefined), trigger:'blur' }
   ]
 })
 
@@ -67,10 +69,10 @@ const handleLogin = async () => {
             await enter()
           }
         } else {
-          ElMessage.error(response.data.message || '登录失败')
+          ElMessage.error(accountError(response.data, '登录失败'))
         }
       } catch (error) {
-        ElMessage.error(error.response?.data?.message || '登录出错，请稍后再试')
+        ElMessage.error(accountError(error.response?.data, '登录出错，请稍后再试'))
       } finally {
         loading.value = false
       }

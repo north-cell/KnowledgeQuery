@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, DateTime, JSON, ForeignKey, UniqueConstraint
+from datetime import datetime, timezone
+from sqlalchemy import Text, Column, Integer, String, DateTime, JSON, ForeignKey, UniqueConstraint
 from . import Base
 
 
@@ -19,6 +20,14 @@ class Run(Base):
     usage_json = Column(JSON, nullable=False, default=dict)
     answer_json = Column(JSON)
     last_seq = Column(Integer, nullable=False, default=0)
+
+
+class RunGraph(Base):
+    __tablename__ = 'run_graphs'
+    run_id = Column(String(32), ForeignKey('agent_runs.id', ondelete='CASCADE'), primary_key=True)
+    cypher = Column(Text, nullable=False)
+    result_json = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
 
 class Evidence(Base):

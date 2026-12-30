@@ -1,5 +1,5 @@
 from typing import List, Dict, Any
-from neo4j import AsyncGraphDatabase, READ_ACCESS
+from neo4j import AsyncGraphDatabase, READ_ACCESS, unit_of_work
 from neo4j.exceptions import ServiceUnavailable, AuthError, ClientError
 import json
 from config.config_info import settings
@@ -28,6 +28,8 @@ _FORBIDDEN = re.compile(
 
 
 def validate_read_query(query: str):
+    if len(query) > 2000:
+        raise UnsafeCypher("图谱查询过长，请简化问题")
     # Reject ambiguous escapes before tokenization, and fail closed on
     # unterminated quotes/comments or more than one statement.
     if re.search(r'\\[uU]', query):
@@ -126,6 +128,7 @@ class KnowledgeGraph:
         if not self.driver:
             self._connect()
 
+        @unit_of_work(timeout=15.0)
         async def read(tx):
             result = await tx.run(cypher_query)
             graph = await result.graph()

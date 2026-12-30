@@ -47,6 +47,7 @@ class GraphReadOnlyTests(unittest.IsolatedAsyncioTestCase):
         session = AsyncMock()
 
         async def execute_read(callback):
+            self.assertEqual(callback.timeout, 15.0)
             return await callback(tx)
 
         session.execute_read.side_effect = execute_read

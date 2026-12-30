@@ -1,7 +1,7 @@
 """Run from backend with python -m core.databases.migrate_agent (MySQL)."""
 from sqlalchemy import Column, Integer, inspect, select
 from . import Base, engine, ChatMessage, ChatSession, User
-from .agent import Run, Evidence, Event, Document
+from .agent import Run, RunGraph, Evidence, Event, Document
 from .knowledge import KnowledgeBase, KnowledgeDocument, Chunk, RunKnowledge
 
 
@@ -39,19 +39,24 @@ def verify(conn, table):
 
 def migrate(bind):
     with bind.begin() as conn:
-        for model in (User, ChatSession, ChatMessage, Version, Run, Evidence, Event, Document,
+        for model in (User, ChatSession, ChatMessage, Version, Run, RunGraph, Evidence, Event, Document,
                       KnowledgeBase, KnowledgeDocument, Chunk, RunKnowledge):
             table = model.__table__
             table.create(conn, checkfirst=True)
+            if model is User and conn.dialect.name == 'mysql':
+                password = next(c for c in inspect(conn).get_columns('user') if c['name'] == 'password')
+                if password['type'].length < 128:
+                    conn.exec_driver_sql("ALTER TABLE `user` MODIFY COLUMN `password` VARCHAR(128) NOT NULL COMMENT '密码'")
             if model is User and any(
                     column['name'] == 'id_number' and not column['nullable']
                     for column in inspect(conn).get_columns(table.name)):
                 conn.exec_driver_sql("ALTER TABLE `user` MODIFY COLUMN `id_number` VARCHAR(18) NULL COMMENT '身份证号'")
             verify(conn, table)
         versions = set(conn.scalars(select(Version.version)))
-        if versions - {0, 1, 2, 3, 4}:
+        known = range(6)  # v5: p0_3_bcrypt_and_run_graphs
+        if versions.difference(known):
             raise RuntimeError('Unknown schema version')
-        for version in (0, 1, 2, 3, 4):
+        for version in known:
             if version not in versions:
                 conn.execute(Version.__table__.insert().values(version=version))
         if not conn.scalar(select(KnowledgeBase.id).where(KnowledgeBase.id == 'public')):

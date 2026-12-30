@@ -1,3 +1,4 @@
+import { lightweight } from './guestSummary'
 import { reactive } from 'vue'
 import { readStorage, saveStorage } from './auth'
 
@@ -5,14 +6,6 @@ export const SESSION_TYPE_TITLES = {1:'新对话', 2:'新知识库问答', 3:'�
 export const questionTitle = content => Array.from(content).slice(0, 22).join('')
 
 const key = 'guest_sessions_v1'
-
-function lightweight(sessions) {
-  return sessions.slice(0, 10).map(({id, type, title, messages}) => ({
-    id, type, title,
-    messages:messages.slice(-30).map(({type, content, run_id, status, tool, scope, routeInfo, rewrittenQuery, toolStatuses, allEmpty}) =>
-      ({type, content, run_id, status, tool, scope, routeInfo, rewrittenQuery, toolStatuses, allEmpty})),
-  }))
-}
 
 function restore() {
   try {

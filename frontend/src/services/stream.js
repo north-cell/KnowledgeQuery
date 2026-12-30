@@ -30,6 +30,8 @@ export function trusted(value) {
   try {
     const url = new URL(value)
     return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password &&
-      ['www.chnmuseum.cn', 'm.chnmuseum.cn'].includes(url.host)
+      ['www.chnmuseum.cn', 'm.chnmuseum.cn', 'en.chnmuseum.cn', 'chnmuseum.cn',
+        'britishmuseum.org', 'www.britishmuseum.org', 'artmuseum.princeton.edu',
+        'harvardartmuseums.org', 'www.harvardartmuseums.org'].includes(url.host)
   } catch { return false }
 }

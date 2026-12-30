@@ -1,12 +1,14 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { agentApi } from '../../services/api'
 import { accept, frames, trusted } from '../../services/stream'
 import { badge, recordStep, restoreUsage, sourceLabels } from '../../services/routing'
 import { describe, stage, toolLabel, modeNames } from '../../services/stages'
+import EvidenceList from './EvidenceList.vue'
 import GraphResult from './GraphResult.vue'
 
-const props = defineProps({rid:{type:String,required:true},standalone:Boolean,localRun:Object,localEvents:Array})
+const props = defineProps({rid:{type:String,required:true},standalone:Boolean,localRun:Object,localEvents:Array,
+  message:Object, request:Object, guest:Boolean})
 const emit = defineEmits(['close','stop'])
 const controller = new AbortController()
 const { signal } = controller
@@ -14,6 +16,22 @@ const remoteRun = ref({})
 const remoteEvents = ref([])
 const run = computed(() => props.localRun ?? remoteRun.value)
 const events = computed(() => props.localEvents ?? remoteEvents.value)
+const tab = ref(props.request?.initialTab || 'trace')
+const focusNode = ref('')
+const lightweight = computed(() => props.guest && !props.localEvents)
+const evidence = computed(() => run.value.evidence?.length ? run.value.evidence :
+  props.message?.evidence ?? props.message?.evidenceSummary ??
+  events.value.find(e => e.type === 'evidence.ready')?.payload.evidence ?? [])
+const graph = computed(() => run.value.graph || props.message?.localGraph)
+const hasGraph = computed(() => graph.value || props.message?.usage?.has_graph || props.message?.hasGraph)
+function selectTab(name, node = '') {
+  focusNode.value = node
+  tab.value = name
+}
+watch(() => props.request, request => selectTab(request.initialTab))
+watch(tab, name => {
+  if (name === 'trace' && !props.guest && !expired.value && !events.value.length) follow()
+})
 const error = ref('')
 const expired = ref(false)
 const stopping = ref(false)
@@ -45,7 +63,7 @@ function escape(event) { if (event.key === 'Escape') close() }
 onMounted(()=>{
   closeButton.value?.focus()
   window.addEventListener('keydown',escape)
-  if (!props.localEvents) follow()
+  if (!props.guest) follow()
 })
 onUnmounted(()=>{
   controller.abort()
@@ -68,6 +86,12 @@ async function follow() {
     while (!signal.aborted) {
       try {
         if (!run.value.status) await refresh()
+        if (done.value && tab.value !== 'trace') return
+        // Skip a known-expired HTTP request, still handle 410 at the boundary.
+        if (done.value && Date.now() - Date.parse(run.value.started_at) >= 86400000) {
+          expired.value = true
+          return
+        }
         if (signal.aborted) return
         const response = await agentApi.events(props.rid,cursor.seq,signal)
         if (response.status === 410) {
@@ -122,71 +146,99 @@ async function stop() {
 <template>
   <aside class="execution-drawer" :class="{standalone}" aria-label="执行过程">
     <header>
-      <div>执行过程</div>
-      <button ref="closeButton" type="button" class="close" aria-label="关闭执行过程" @click="close">×</button>
+      <nav aria-label="回答详情">
+        <button v-if="run.session_type!==4" :aria-pressed="tab==='evidence'" @click="selectTab('evidence')">溯源依据</button>
+        <button v-if="hasGraph" :aria-pressed="tab==='graph'" @click="selectTab('graph')">关联图谱</button>
+        <button :aria-pressed="tab==='trace'" @click="selectTab('trace')">执行过程</button>
+      </nav>
+      <button ref="closeButton" type="button" class="close" aria-label="关闭详情" @click="close">×</button>
     </header>
-    <div class="drawer-scroll">
-      <p v-if="run.session_type" class="mode">{{ modeNames[run.session_type] }}</p>
-      <h2 v-if="run.question">{{ run.question }}</h2>
-      <div class="run-summary">
-        <strong role="status" :class="{running:!done}">{{ error ? '记录连接异常' : current }}</strong>
-        <small v-if="run.model">{{ run.model }}</small>
-        <small v-if="!expired">工具调用 {{ tools.length }} 次</small>
-        <button v-if="run.status && !done" class="action" :disabled="stopping" @click="stop">停止执行</button>
-      </div>
-      <section v-if="rewrite" class="decision" :class="{changed:rewrite.changed}">
-        <b>问题改写</b>
-        <template v-if="rewrite.changed">
-          <p>{{rewrite.original}}</p>
-          <p class="rewritten">→ {{rewrite.rewritten}}</p>
+    <div :key="tab" class="drawer-scroll">
+      <p v-if="lightweight" class="archive">游客记录只保留来源摘要。<router-link to="/login">登录永久保存完整原文与图谱</router-link></p>
+      <p v-if="error" role="alert" class="error">{{ error }} <button v-if="!following" class="action" @click="follow">重新连接</button></p>
+      <template v-if="tab==='evidence'">
+        <EvidenceList v-if="evidence.length" :items="evidence" :answer="run.content || message?.content"
+          :request="request" :has-graph="!!graph" @graph="selectTab('graph',$event)" />
+        <p v-else class="notice">{{following ? '正在读取依据…' : '本次回答暂无可核验的检索资料。'}}</p>
+      </template>
+      <template v-else-if="tab==='graph'">
+        <template v-if="graph">
+          <p v-if="graph.result.truncated" class="archive">已精简展示，原始结果共 {{graph.result.node_count}} 个节点、{{graph.result.relationship_count}} 条关系、{{graph.result.row_count}} 条记录。</p>
+          <GraphResult :result="graph.result" :focus-node="focusNode"/>
+          <details v-if="graph.cypher" class="tool-result">
+            <summary>Cypher 查询语句</summary><pre>{{graph.cypher}}</pre>
+          </details>
         </template>
-        <small v-else>沿用原问，无需改写</small>
-      </section>
-      <section v-if="route" class="decision">
-        <b>智能路由</b>
-        <small>{{route.source_mode==='auto' ? '自动匹配' : '锁定来源'}} ·
-          {{route.sources.map(key=>sourceLabels[key]).join(' · ') || '文博科普'}}</small>
-        <p>{{route.reason}}</p>
-        <div class="tags">
-          <span v-if="badge(summary)">{{badge(summary)}}</span>
-          <span v-else-if="summary.allEmpty">未命中资料</span>
-          <span v-if="route.fallback">{{route.reason.includes('补检') ? '已触发互备' : '规则降级'}}</span>
+        <p v-else class="notice">{{lightweight ? '刷新后无法恢复本次交互图谱。' : '正在读取图谱…'}}</p>
+      </template>
+      <template v-else-if="!lightweight">
+        <p v-if="expired" class="archive">详细过程时间线超过 24 小时已自动归档，路由与改写摘要、溯源依据及图谱已永久保留。</p>
+        <p v-if="run.session_type" class="mode">{{ modeNames[run.session_type] }}</p>
+        <h2 v-if="run.question">{{ run.question }}</h2>
+        <div class="run-summary">
+          <strong role="status" :class="{running:!done}">{{ error ? '记录连接异常' : current }}</strong>
+          <small v-if="run.model">{{ run.model }}</small>
+          <small v-if="!expired">工具调用 {{ tools.length }} 次</small>
+          <button v-if="run.status && !done" class="action" :disabled="stopping" @click="stop">停止执行</button>
         </div>
-      </section>
-      <p v-if="error"  role="alert" class="error">{{ error }} <button v-if="!following" class="action" @click="follow">重新连接</button></p>
-      <p v-if="expired" class="notice">执行记录已超过 24 小时，最终状态仍可查看。</p>
-      <p v-else-if="!events.length && following" class="notice">正在读取执行记录…</p>
-      <ol v-else class="timeline">
-        <li v-for="event in rows" :key="event.seq">
-          <div class="timeline-time"><time :datetime="event.created_at">{{ time(event.created_at) }}</time></div>
-          <div class="timeline-detail">
-            <div>{{ describe(event) }}</div>
-            <small v-if="event.type==='tool.started'">{{ toolLabel(event.payload.name) }}</small>
-            <div v-if="event.type==='tool.finished' && event.payload.documents?.length" class="tool-result">
-              <details v-for="(doc,i) in event.payload.documents" :key="i" class="document-result">
-                <summary>{{i+1}}. {{doc.title}}</summary>
-                <small v-if="doc.locator">{{doc.locator}}</small>
-                <p>{{doc.text}}</p>
-                <a v-for="(url,j) in doc.urls?.filter(trusted)" :key="url" :href="url" target="_blank" rel="noopener noreferrer">来源 {{j+1}} ↗</a>
-              </details>
-            </div>
-            <details v-if="event.type==='tool.finished' && event.payload.cypher" class="tool-result" :open="run.session_type!==5">
-              <summary>Cypher 查询语句</summary>
-              <pre>{{event.payload.cypher}}</pre>
-            </details>
-            <GraphResult v-if="event.type==='tool.finished' && event.payload.result" class="tool-result" :result="event.payload.result"/>
+        <section v-if="rewrite" class="decision" :class="{changed:rewrite.changed}">
+          <b>问题改写</b>
+          <template v-if="rewrite.changed">
+            <p>{{rewrite.original}}</p>
+            <p class="rewritten">→ {{rewrite.rewritten}}</p>
+          </template>
+          <small v-else>沿用原问，无需改写</small>
+        </section>
+        <section v-if="route" class="decision">
+          <b>智能路由</b>
+          <small>{{route.source_mode==='auto' ? '自动匹配' : '锁定来源'}} ·
+            {{route.sources.map(key=>sourceLabels[key]).join(' · ') || '文博科普'}}</small>
+          <p>{{route.reason}}</p>
+          <div class="tags">
+            <span v-if="badge(summary)">{{badge(summary)}}</span>
+            <span v-else-if="summary.allEmpty">未命中资料</span>
+            <span v-if="route.fallback">{{route.reason.includes('补检') ? '已触发互备' : '规则降级'}}</span>
           </div>
-        </li>
-      </ol>
-      <article v-if="standalone && run.content"><h3>最终回答</h3>{{ run.content }}</article>
-      <footer>本地时间 · {{ localEvents ? '游客执行过程仅在本次浏览中保留' : '执行事件保留 24 小时' }}</footer>
+        </section>
+        <p v-if="!events.length && following" class="notice">正在读取执行记录…</p>
+        <ol v-else-if="!expired" class="timeline">
+          <li v-for="event in rows" :key="event.seq">
+            <div class="timeline-time"><time :datetime="event.created_at">{{ time(event.created_at) }}</time></div>
+            <div class="timeline-detail">
+              <div>{{ describe(event) }}</div>
+              <small v-if="event.type==='tool.started'">{{ toolLabel(event.payload.name) }}</small>
+              <div v-if="event.type==='tool.finished' && event.payload.documents?.length" class="tool-result">
+                <details v-for="(doc,i) in event.payload.documents" :key="i" class="document-result">
+                  <summary>{{i+1}}. {{doc.title}}</summary>
+                  <small v-if="doc.locator">{{doc.locator}}</small>
+                  <p>{{doc.text}}</p>
+                  <a v-for="(url,j) in doc.urls?.filter(trusted)" :key="url" :href="url" target="_blank" rel="noopener noreferrer">来源 {{j+1}} ↗</a>
+                </details>
+              </div>
+              <details v-if="event.type==='tool.finished' && event.payload.cypher" class="tool-result" :open="run.session_type!==5">
+                <summary>Cypher 查询语句</summary>
+                <pre>{{event.payload.cypher}}</pre>
+              </details>
+              <GraphResult v-if="!hasGraph && event.type==='tool.finished' && event.payload.result" class="tool-result" :result="event.payload.result"/>
+            </div>
+          </li>
+        </ol>
+        <article v-if="standalone && run.content"><h3>最终回答</h3>{{ run.content }}</article>
+        <footer>本地时间 · {{ localEvents ? '游客执行过程仅在本次浏览中保留' : '执行事件保留 24 小时' }}</footer>
+      </template>
+      <p v-else class="notice">执行过程仅在本次浏览中保留。</p>
     </div>
   </aside>
 </template>
 
 <style scoped>
 .execution-drawer {display:flex;flex-direction:column;width:var(--chat-right-width,440px);flex:0 0 var(--chat-right-width,440px);max-width:100%;min-width:0;min-height:0;background:#fffaf0;overflow:hidden;border-left:1px solid #d7bd9a;overflow-wrap:anywhere;color:#372c24}
-header {flex:none;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:20px 24px 12px;background:#fffaf0;border-bottom:1px solid #decaab;color:var(--cinnabar);font:600 19px var(--song)}
+header {flex:none;display:flex;justify-content:space-between;align-items:center;gap:6px;padding:10px 14px;background:#fffaf0;border-bottom:1px solid #decaab;color:var(--cinnabar);font:600 19px var(--song)}
+nav {display:flex;flex:1;gap:4px}
+nav button {border:0;background:none;padding:10px 3px;flex:1;color:#786143;font:600 clamp(13px,3.8vw,16px) var(--song);cursor:pointer;border-radius:6px}
+nav button[aria-pressed=true] {background:#f3e5cc;color:var(--cinnabar);box-shadow:inset 0 -2px #bb8b4c}
+.archive {padding:10px 12px;color:#79552f;background:#f6ebd6;border-radius:6px;font-size:13px;line-height:1.7;margin:0 0 14px}
+.archive a {color:var(--cinnabar)}
 .drawer-scroll {flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:20px 24px 24px}
 .decision {margin:12px 0;padding:11px 13px;background:#fffdf8;border:1px solid #e2cfad;border-radius:6px;font-size:13px;line-height:1.65}
 .decision b {font:600 15px var(--song);color:var(--cinnabar);margin-right:10px}
@@ -225,7 +277,7 @@ footer {margin-top:20px}
 article {white-space:pre-wrap;line-height:1.8}
 .standalone {width:min(780px,100%);max-width:780px;height:100dvh;margin:auto;border-left:0}
 @media(max-width:1000px){
-  .execution-drawer:not(.standalone) {position:fixed;inset:auto 0 0;width:100%;max-height:64dvh;border-radius:20px 20px 0 0;box-shadow:0 -8px 40px #16201f26;z-index:1100}
+  .execution-drawer:not(.standalone) {position:fixed;inset:auto 0 0;width:100%;height:78vh;max-height:78dvh;border-radius:20px 20px 0 0;box-shadow:0 -8px 40px #16201f26;z-index:1100}
 }
 @media(max-width:520px){
   .drawer-scroll {padding:14px 16px}

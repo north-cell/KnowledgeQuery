@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, APIRouter
+from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from starlette.middleware.cors import CORSMiddleware
@@ -60,6 +61,10 @@ app.add_exception_handler(KnowledgeError, run_error)
 async def validation_error(request, exc):
     if request.url.path.startswith('/v1/api/agent/'):
         return await run_error(request, RunError(422, 'invalid_request'))
+    if request.url.path.startswith('/v1/api/account/'):
+        # FastAPI's default validation payload echoes the rejected password.
+        return JSONResponse(status_code=422, content={'detail': [
+            {k: error[k] for k in ('loc', 'msg', 'type')} for error in exc.errors()]})
     return await request_validation_exception_handler(request, exc)
 
 

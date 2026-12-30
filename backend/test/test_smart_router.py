@@ -1,4 +1,5 @@
 import asyncio
+from core.rag.citations import build_graph_evidence
 import json
 import unittest
 from types import SimpleNamespace
@@ -75,7 +76,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
 
         async def graph(*args):
             started.set()
-            return [{'name':'青铜鼎'}]
+            return build_graph_evidence(dict(rows=[{'name':'青铜鼎'}]))
 
         async def answer(messages, **kwargs):
             self.assertIn('青铜鼎', messages[0]['content'])
@@ -87,7 +88,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         for route, first, backup in [('public_kb','search_docs','search_graph'),
                                      ('overseas_kg','search_graph','search_docs')]:
             with patch.object(router, first, return_value=[]), patch.object(router, backup,
-                    return_value=[{'name':'青铜鼎'}]) as other:
+                    return_value=build_graph_evidence(dict(rows=[{'name':'青铜鼎'}]))) as other:
                 self.assertEqual(await self.answer('青铜器', route), '馆藏')
                 other.assert_awaited_once()
                 self.assertTrue([p for k,p in self.events if k == 'route.decided'][-1]['fallback'])
@@ -115,7 +116,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
                 yield chunk
 
         with patch.object(router.ai_llm, 'get_streaming_response', stream), \
-                patch.object(router, 'search_graph', return_value=[{'name': '凤冠'}]):
+                patch.object(router, 'search_graph', return_value=build_graph_evidence(dict(rows=[{'name': '凤冠'}]))):
             self.assertEqual(await self.answer('凤冠', 'overseas_kg'), '来自海外图谱')
 
     async def test_out_of_scope_and_empty_never_generate(self):

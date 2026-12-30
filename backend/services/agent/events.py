@@ -59,6 +59,7 @@ def trace_payload(kind, payload, active_tools):
         'answer.validated': ('hits',),
         'context.ready': ('count',),
         'context.retrieved': ('count',),
+        'evidence.ready': ('evidence',),
         'answer.delta': ('text',),
         'tool.started': ('name',),
         'tool.finished': ('name', 'status', 'hits', 'error_code'),

@@ -1,4 +1,5 @@
 <script setup>
+import {matchesSentence} from '../../services/citationMatch'
 import {onMounted, onUnmounted, ref} from 'vue'
 import {trusted} from '../../services/stream'
 const props = defineProps({item:Object, answer:String})
@@ -10,10 +11,7 @@ onMounted(() => {
   window.addEventListener('keydown',escape)
 })
 onUnmounted(() => window.removeEventListener('keydown',escape))
-function matches(sentence) {
-  return sentence.length > 3 && (props.answer.includes(sentence) ||
-    sentence.match(/\d+(?:\.\d+)?/g)?.some(n => props.answer.includes(n)))
-}
+const matches = sentence => matchesSentence(sentence, props.answer)
 </script>
 <template>
   <aside aria-label="资料原文">

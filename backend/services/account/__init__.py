@@ -1,16 +1,44 @@
-from sqlalchemy.orm import Session
-from core.databases import User
 import hashlib
-from fastapi import HTTPException, status
+import hmac
+import re
 from datetime import timedelta
-from core.auth.jwt import create_access_token, ACCESS_TOKEN_EXPIRE_MINUTES
 
-# 密码加密函数
+import bcrypt
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
+
+from core.auth.jwt import create_access_token, ACCESS_TOKEN_EXPIRE_MINUTES
+from core.databases import User
+
+BCRYPT_PREFIXES = ('$2a$', '$2b$', '$2y$')
+MAX_PASSWORD_BYTES = 72
+
+
 def hash_password(password: str) -> str:
-    """对密码进行MD5加密"""
-    md5 = hashlib.md5()
-    md5.update(password.encode('utf-8'))
-    return md5.hexdigest()
+    raw = password.encode('utf-8')
+    if len(raw) > MAX_PASSWORD_BYTES:
+        raise ValueError('密码不能超过 72 字节')
+    return bcrypt.hashpw(raw, bcrypt.gensalt(rounds=12)).decode('ascii')
+
+
+def is_legacy_md5_hash(stored: str) -> bool:
+    return bool(re.fullmatch(r'[0-9a-fA-F]{32}', stored or ''))
+
+
+def verify_password(password: str, stored: str) -> tuple[bool, bool]:
+    raw = password.encode('utf-8')
+    if not stored or len(raw) > MAX_PASSWORD_BYTES:
+        return False, False
+    if stored.startswith(BCRYPT_PREFIXES):
+        try:
+            return bcrypt.checkpw(raw, stored.encode('ascii')), False
+        except ValueError:
+            return False, False
+    if is_legacy_md5_hash(stored):
+        matched = hmac.compare_digest(hashlib.md5(raw).hexdigest(), stored.lower())
+        return matched, matched
+    return False, False
+
 
 # 注册服务
 def register_user(db: Session, phone_number: str, password: str, name: str):
@@ -51,7 +79,8 @@ def login_user(db: Session, phone_number: str, password: str):
     user = db.query(User).filter(User.phone_number == phone_number).first()
     
     # 用户不存在或密码错误
-    if not user or user.password != hash_password(password):
+    matched, upgrade = verify_password(password, user.password) if user else (False, False)
+    if not matched:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="电话号码或密码不正确"
@@ -64,6 +93,10 @@ def login_user(db: Session, phone_number: str, password: str):
             detail="账户已被禁用"
         )
     
+    if upgrade:
+        user.password = hash_password(password)
+        db.commit()
+
     # 创建访问令牌
     access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = create_access_token(

@@ -30,6 +30,7 @@
 </template>
 
 <script setup>
+import { accountError } from '../services/accountError'
 import { ref, reactive } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
@@ -67,7 +68,9 @@ const rules = reactive({
   ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, message: '密码长度不能少于6位', trigger: 'blur' }
+    { min: 6, max: 64, message: '密码长度需为 6~64 位', trigger: 'blur' },
+    { validator: (_, value, done) => done(!value.trim() || new TextEncoder().encode(value).length > 72
+      ? new Error('密码不可全为空白，UTF-8 编码不超过 72 字节') : undefined), trigger:'blur' }
   ],
   confirmPassword: [
     { required: true, message: '请确认密码', trigger: 'blur' },
@@ -101,10 +104,10 @@ const handleRegister = async () => {
           ElMessage.success('注册成功，请登录')
           router.push({path:'/login', query:router.currentRoute.value.query})
         } else {
-          ElMessage.error(response.data.message || '注册失败')
+          ElMessage.error(accountError(response.data, '注册失败'))
         }
       } catch (error) {
-        ElMessage.error(error.response?.data?.message || '注册出错，请稍后再试')
+        ElMessage.error(accountError(error.response?.data, '注册出错，请稍后再试'))
       } finally {
         loading.value = false
       }

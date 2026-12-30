@@ -1,20 +1,57 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
-from core.databases import get_db
-from services.account import register_user, login_user
-from pydantic import BaseModel
-from core.auth.jwt import get_current_user, TokenData
-from fastapi.security import OAuth2PasswordRequestForm
+import re
 
-# 定义请求模型
-class UserRegisterRequest(BaseModel):
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import BaseModel, field_validator
+from sqlalchemy.orm import Session
+
+from core.auth.jwt import get_current_user, TokenData
+from core.databases import get_db
+from services.account import MAX_PASSWORD_BYTES, register_user, login_user
+
+
+class PhoneRequest(BaseModel):
     phone_number: str
+
+    @field_validator('phone_number')
+    @classmethod
+    def valid_phone(cls, value):
+        value = value.strip()
+        if not re.fullmatch(r'1[3-9][0-9]{9}', value):
+            raise ValueError('请输入有效的 11 位中国大陆手机号')
+        return value
+
+
+class UserRegisterRequest(PhoneRequest):
     password: str
     name: str
 
-class UserLoginRequest(BaseModel):
-    phone_number: str
+    @field_validator('name')
+    @classmethod
+    def valid_name(cls, value):
+        value = value.strip()
+        if not 2 <= len(value) <= 20:
+            raise ValueError('姓名长度需为 2~20 个字符')
+        return value
+
+    @field_validator('password')
+    @classmethod
+    def valid_password(cls, value):
+        if not value.strip() or not 6 <= len(value) <= 64 or len(value.encode()) > MAX_PASSWORD_BYTES:
+            raise ValueError('密码长度需为 6~64 位（UTF-8 编码不超过 72 字节）')
+        return value
+
+
+class UserLoginRequest(PhoneRequest):
     password: str
+
+    @field_validator('password')
+    @classmethod
+    def valid_password(cls, value):
+        if not value or len(value.encode()) > MAX_PASSWORD_BYTES:
+            raise ValueError('请输入密码（UTF-8 编码不超过 72 字节）')
+        return value
+
 
 router = APIRouter()
 
@@ -33,10 +70,10 @@ async def register(request: UserRegisterRequest, db: Session = Depends(get_db)):
             "message": e.detail,
             "data": None
         }
-    except Exception as e:
+    except Exception:
         return {
             "code": 500,
-            "message": f"注册失败: {str(e)}",
+            "message": "注册失败，请稍后重试",
             "data": None
         }
 
@@ -56,10 +93,10 @@ async def login(request: UserLoginRequest, db: Session = Depends(get_db)):
             "message": e.detail,
             "data": None
         }
-    except Exception as e:
+    except Exception:
         return {
             "code": 500,
-            "message": f"登录失败: {str(e)}",
+            "message": "登录失败，请稍后重试",
             "data": None
         }
 
@@ -74,10 +111,10 @@ async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(
         }
     except HTTPException as e:
         raise e
-    except Exception as e:
+    except Exception:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"登录失败: {str(e)}"
+            detail="登录失败，请稍后重试"
         )
 
 # 测试受保护的接口

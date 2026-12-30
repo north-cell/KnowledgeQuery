@@ -2,11 +2,11 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import cytoscape from 'cytoscape'
 
-const props = defineProps({ result: {type:Object, required:true} })
+const props = defineProps({ focusNode:String, result: {type:Object, required:true} })
 const nodes = computed(() => props.result.nodes || [])
 const relationships = computed(() => props.result.relationships || [])
 const rows = computed(() => props.result.rows || [])
-const selection = ref('')
+const selection = ref(props.focusNode ? 'node:' + props.focusNode : '')
 const host = ref(null)
 let graph
 let observer

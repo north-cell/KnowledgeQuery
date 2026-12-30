@@ -41,12 +41,10 @@
                 <span></span>
                 <span></span>
               </div>
-              <div v-else-if="loading && index === chatMessages.length - 1" class="message-text markdown-body">
-                <div class="streaming-indicator">正在整理回答</div>
-                <v-md-preview :text="message.content" />
-              </div>
-              <div v-else class="message-text markdown-body">
-                <v-md-preview :text="message.content" />
+              <div v-else class="message-text">
+                <div v-if="pendingStatus(message.status)" class="streaming-indicator">正在整理回答</div>
+                <MarkdownAnswer :text="message.content" :evidence="message.evidence ?? message.evidenceSummary"
+                  @cite-click="(ref, button) => openDrawer(message, 'evidence', button, ref)" />
                 <RunTimeline v-if="message.run_id && !pendingStatus(message.status)" :run="message"
                   :mode="sessionType" @open="showExecution" />
                 <div v-if="recommendations(message,sessionType).length" class="recommendations">
@@ -54,7 +52,7 @@
                   <button v-for="question in recommendations(message,sessionType)" :key="question"
                     :disabled="loading" @click="fillRecommendation(question)">{{question}}</button>
                 </div>
-                <div v-if="message.content" class="message-actions">
+                <div v-if="message.content && !pendingStatus(message.status)" class="message-actions">
                   <el-button 
                     class="copy-button" 
                     type="info" 
@@ -86,8 +84,10 @@
     </div>
   </div>
   <PaneDivider v-if="sessionType!==4 && selectedRun" side="right" />
+  <div v-if="selectedRun && sessionType!==4" class="drawer-mask" @click="closeExecution"></div>
   <ExecutionDrawer v-if="sessionType!==4 && selectedRun" :key="selectedRun.run_id"
-    :rid="selectedRun.run_id" :localRun="selectedRun.localRun" :localEvents="selectedRun.localEvents"
+    :rid="selectedRun.run_id" :message="selectedRun" :request="drawerRequest" :guest="isGuest"
+    :localRun="selectedRun.localRun" :localEvents="selectedRun.localEvents"
     @stop="stopGenerating" @close="closeExecution" />
 </template>
 
@@ -111,20 +111,7 @@ import { isGuest, guestQuota, updateQuota, inviteLogin } from '../../stores/auth
 import { newGuestSession, nameGuestSession, questionTitle, saveGuestMessages, recentHistory } from '../../stores/guestSessions'
 import { Document } from '@element-plus/icons-vue'
 
-// 导入 VMdEditor 和 VMdPreview
-import VMdPreview from '@kangc/v-md-editor/lib/preview';
-import '@kangc/v-md-editor/lib/style/base-editor.css';
-import githubTheme from '@kangc/v-md-editor/lib/theme/github.js';
-import '@kangc/v-md-editor/lib/theme/style/github.css';
-
-// 导入代码高亮
-import hljs from 'highlight.js';
-import 'highlight.js/styles/github.css';
-
-// 配置 VMdPreview
-VMdPreview.use(githubTheme, {
-  Hljs: hljs,
-});
+import MarkdownAnswer from './MarkdownAnswer.vue'
 
 const props = defineProps({
   currentSessionId: {
@@ -179,20 +166,26 @@ const chatMessages = reactive([])
 // 添加 abortController 用于终止请求
 const abortController = ref(null)
 const selectedRun = ref(null)
-let executionTrigger
+let executionTrigger, citationContainer
 const pendingStatus = status => ['queued','running'].includes(status)
-function showExecution(rid,event) {
-  executionTrigger = event.currentTarget
+const drawerRequest = ref({})
+function showExecution(rid, event, tab = 'trace') {
   const message = chatMessages.find(m => m.type === 'system' && m.run_id === rid)
-  if (isGuest.value && !message?.localEvents) {
-    ElMessage.info('游客执行过程仅在本次浏览中保留，登录后可查看完整历史记录')
-    return
-  }
+  if (message) openDrawer(message, tab, event.currentTarget)
+}
+function openDrawer(message, initialTab, trigger, highlightRef) {
+  executionTrigger = trigger
+  citationContainer = trigger?.closest('.answer')
+  drawerRequest.value = {initialTab, highlightRef}
   selectedRun.value = message
 }
 function closeExecution() {
   selectedRun.value = null
-  nextTick(()=>executionTrigger?.focus())
+  nextTick(() => {
+    const target = executionTrigger?.isConnected ? executionTrigger :
+      citationContainer?.querySelector('[data-cite="' + drawerRequest.value.highlightRef + '"]')
+    target?.focus()
+  })
 }
 watch(()=>props.currentSessionId,(sid)=>{
   if (sid === creatingId) return
@@ -267,6 +260,12 @@ async function followTrace(message, sid, controller, response = null) {
           message.step = event.type
           message.stepPayload = event.payload
           recordStep(message, event)
+          const p = event.payload
+          if (event.type === 'evidence.ready') message.evidence = p.evidence
+          if (event.type === 'tool.finished' && p.name === 'cypher.generate') message.cypher = p.cypher
+          if (event.type === 'tool.finished' && p.name === 'neo4j.query' && p.status === 'ok' && p.result) {
+            message.localGraph = {cypher:p.cypher || message.cypher, result:p.result}
+          }
           if (event.type === 'answer.delta') {
             message.content += event.payload.text
             await nextTick()
@@ -290,6 +289,7 @@ async function followTrace(message, sid, controller, response = null) {
       if (controller.signal.aborted || sid !== props.currentSessionId) return
       if (!pendingStatus(data.status)) {
         Object.assign(message,{status:data.status,error_code:data.error_code,closed:true})
+        Object.assign(message, {usage:data.usage, evidence:data.evidence, localGraph:data.graph})
         restoreUsage(message, data.usage)
         if (data.content != null) message.content = data.content
         return
@@ -545,7 +545,10 @@ watch(() => chatMessages.length, () => {
 .ai-content {min-width:0;flex:1}
 .user-message {justify-content:flex-end}
 .user-content {background:#f0e2cd;border-radius:10px 10px 2px 10px;padding:12px 18px;max-width:90%;white-space:pre-wrap;font-size:16px;line-height:1.7}
-:deep(.github-markdown-body) {padding:0;line-height:1.85;color:inherit;background:none;font-size:16px}
+.drawer-mask {display:none}
+@media(max-width:1000px) {
+  .drawer-mask {display:block;position:fixed;inset:0;background:#2b1a1340;z-index:1099}
+}
 .message-actions,.streaming-indicator {margin:10px 0;font-size:13px;color:var(--cinnabar)}
 .copy-button {color:#755736;background:none;border-color:#decbb0}
 .chat-input-area {margin:12px auto max(20px,env(safe-area-inset-bottom))}

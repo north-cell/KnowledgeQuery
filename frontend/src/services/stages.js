@@ -51,7 +51,7 @@ export function describe(event) {
     case 'answer.validated': return '格式与引用编号校验通过 · 引用 ' + p.hits + ' 条'
     case 'evidence.ready': return '整理原文 · ' + p.evidence.map(e=>e.title).join('、')
     case 'answer.delta': return '输出回答'
-    case 'run.failed': return '执行失败 · ' + (p.error_code || '未知错误')
+    case 'run.failed': return p.error_code === 'unsafe_cypher' ? '仅支持安全的只读图谱查询' : '执行失败 · ' + (p.error_code || '未知错误')
     default: return stages[type] || type
   }
 }

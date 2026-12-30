@@ -36,8 +36,14 @@ def redact(db, source_id, kb_id=None):
         row.locator = ''
         row.urls_json = []
         row.checked_at = None
-    for event in db.query(Event).filter(Event.run_id.in_(run_ids), Event.type == 'evidence.ready'):
+    related = Event.run_id.in_(run_ids)
+    if kb_id is not None:
+        # Retrieval may have streamed before a failed run could save its answer.
+        related |= Event.run_id.in_(db.query(RunKnowledge.run_id).filter_by(kb_id=kb_id))
+    for event in db.query(Event).filter(related, Event.type == 'evidence.ready'):
         payload = event.payload_json.copy()
+        if not any(item['source_id'] == source_id for item in payload['evidence']):
+            continue
         payload['evidence'] = [
             dict(item, title='原文已移除', excerpt='原文已移除', locator='', urls=[], checked_at=None)
             if item['source_id'] == source_id else item for item in payload['evidence']]

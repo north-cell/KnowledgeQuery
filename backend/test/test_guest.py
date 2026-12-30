@@ -91,6 +91,21 @@ class GuestTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(options['kb_id'], 'public')
         self.snapshot.assert_called_once()
 
+    async def test_guest_smart_evidence_before_answer(self):
+        from core.rag.base import Passage
+
+        passage = Passage('chunk', 'doc', 'rev', '青铜鼎', '商代晚期', 'L1', (),
+                          '2026-12-21', 'public_knowledge')
+        self.snapshot.return_value = (passage,)
+        with patch.object(guest.knowledge, 'search', return_value=([passage], [])):
+            response = await self.send(5, '国博青铜鼎', source_mode='public_kb')
+        frames = [json.loads(s[6:]) for s in response.text.splitlines() if s.startswith('data: ')]
+        kinds = [f['type'] for f in frames]
+        i = kinds.index('evidence.ready')
+        self.assertLess(i, kinds.index('answer.started'))
+        entry = frames[i]['payload']['evidence'][0]
+        self.assertEqual((entry['ref'], entry['checked_at']), ('1', '2026-12-21'))
+
     async def test_day_and_device_limit(self):
         now = datetime.now(SHANGHAI)
         initial = await self.quota()

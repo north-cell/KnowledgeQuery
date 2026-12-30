@@ -110,6 +110,8 @@ class WorkflowTraceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(('tool.finished', {'name':'cypher.generate','status':'ok',
                                        'cypher':'MATCH (n) RETURN n LIMIT 1'}), self.events)
         preview = next(p['result'] for k,p in self.events if k=='tool.finished' and p['name']=='neo4j.query')
+        self.assertEqual([k for k, _ in self.events[-2:]], ['evidence.ready', 'answer.started'])
+        self.assertEqual(self.events[-2][1]['evidence'][0]['ref'], '1')
         self.assertEqual(preview['rows'], [{'name':'示例'}])
         self.assertEqual(preview['nodes'], [])
         graph.close.assert_awaited_once()

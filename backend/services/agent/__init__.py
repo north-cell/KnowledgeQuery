@@ -8,7 +8,8 @@ from uuid import uuid4
 
 from sqlalchemy import update, func
 from core.databases import ChatSession, ChatMessage, SessionLocal
-from core.databases.agent import Run, Event, Evidence, Document
+from core.databases.agent import Run, Event, Evidence, Document, RunGraph
+from core.rag.citations import sanitize_graph_snapshot
 from core.agent.runner import run_once
 from core.agent.model import create_model, DemoModel
 from config.config_info import settings
@@ -44,13 +45,13 @@ def summary(run):
 
 
 def sources(db, rid):
-    return [e.public() for e in db.query(Evidence).filter_by(run_id=rid).order_by(Evidence.ref)]
+    return [e.public() for e in db.query(Evidence).filter_by(run_id=rid).order_by(func.length(Evidence.ref), Evidence.ref)]
 
 
 def history(db, sid):
     info = {}
     by_run = {}
-    for entry in db.query(Evidence).join(Run).filter(Run.session_id == sid).order_by(Evidence.ref):
+    for entry in db.query(Evidence).join(Run).filter(Run.session_id == sid).order_by(func.length(Evidence.ref), Evidence.ref):
         by_run.setdefault(entry.run_id, []).append(entry.public())
     for run in db.query(Run).filter_by(session_id=sid):
         item = dict(**summary(run), error_code=run.error_code)
@@ -58,6 +59,46 @@ def history(db, sid):
         if run.assistant_message_id:
             info[run.assistant_message_id] = dict(**item, usage=run.usage_json, evidence=by_run.get(run.id, []))
     return info
+
+
+def persist_sources(db, run, session_type):
+    # The conditional terminal update owns this transaction. Replay the same
+    # committed events even when cancel() ran outside the generation task.
+    usage = dict(decision_mode='smart_router' if session_type == 5 else 'pipeline', tool_statuses={})
+    evidence, cypher, preview = [], '', None
+    kinds = ('query.rewritten', 'route.decided', 'tool.finished', 'evidence.ready')
+    for event in db.query(Event).filter(Event.run_id == run.id, Event.type.in_(kinds)).order_by(Event.seq):
+        payload = event.payload_json
+        if event.type == 'query.rewritten':
+            usage.update(rewritten_query=payload['rewritten'], query_changed=payload['changed'])
+        elif event.type == 'route.decided':
+            usage.update({k: payload[k] for k in ('source_mode', 'route', 'sources', 'reason', 'fallback')})
+        elif event.type == 'evidence.ready':
+            evidence = payload['evidence']
+        else:
+            name = payload['name']
+            usage['tool_statuses'][name] = payload['status']
+            if name == 'search_docs' and payload.get('scope'):
+                usage['kb_id'] = db.query(RunKnowledge.kb_id).filter_by(run_id=run.id).scalar()
+            elif name == 'cypher.generate':
+                cypher = payload.get('cypher', '')
+            elif name == 'neo4j.query' and payload['status'] == 'ok':
+                cypher = payload.get('cypher', cypher)
+                preview = payload.get('result')
+    store_evidence(db, run.id, evidence)
+    usage.update(evidence_count=len(evidence), has_graph=False, graph_nodes=0, graph_edges=0)
+    if cypher and preview and (preview.get('nodes') or preview.get('rows')):
+        graph = sanitize_graph_snapshot(cypher, preview)
+        result = graph['result']
+        db.add(RunGraph(run_id=run.id, cypher=graph['cypher'], result_json=result))
+        usage.update(has_graph=True, graph_nodes=len(result['nodes']), graph_edges=len(result['relationships']))
+    run.usage_json = usage
+
+
+def store_evidence(db, rid, evidence):
+    for entry in evidence:
+        fields = entry.copy()
+        db.add(Evidence(run_id=rid, urls_json=fields.pop('urls'), **fields))
 
 
 def selected_knowledge(session_type, source_mode, kb_id):
@@ -210,11 +251,13 @@ class RunService:
             run = owned(db, uid, rid)
             message = db.get(ChatMessage, run.assistant_message_id) if run.assistant_message_id else None
             question = db.get(ChatMessage, run.user_message_id)
+            graph = db.get(RunGraph, rid)
             return dict(**summary(run), question=question.content, model=run.model,
                         started_at=run.started_at.isoformat() + 'Z',
                         ended_at=run.ended_at.isoformat() + 'Z' if run.ended_at else None,
                         session_id=run.session_id, session_type=db.get(ChatSession, run.session_id).type,
                         error_code=run.error_code,
+                        graph=dict(cypher=graph.cypher, result=graph.result_json) if graph else None,
                         content=message.content if message else None, evidence=sources(db,rid),
                         usage=run.usage_json, **(run.answer_json or dict(claims=[], gaps=[])))
 
@@ -239,7 +282,7 @@ class RunService:
         if task:
             task.cancel()
 
-    def finish(self, rid, status, result=None, error=None, text=None, usage=None):
+    def finish(self, rid, status, result=None, error=None, text=None):
         with self.db.begin() as db:
             won = db.execute(update(Run).where(Run.id == rid, Run.status.in_(ACTIVE))
                              .values(status=status, ended_at=datetime.now(timezone.utc).replace(tzinfo=None), error_code=error))
@@ -248,13 +291,10 @@ class RunService:
             run = db.get(Run, rid)
             answer = None
             if status == 'completed' and text is not None:
-                run.usage_json = usage or dict(decision_mode='pipeline')
                 answer = text
             elif status == 'completed':
                 evidence = result['evidence']
-                for entry in evidence:
-                    fields = entry.copy()
-                    db.add(Evidence(run_id=rid, urls_json=fields.pop('urls'), **fields))
+                store_evidence(db, rid, evidence)
                 if evidence:
                     append(db, run, 'evidence.ready', dict(evidence=evidence))
                 run.answer_json = dict(claims=result['claims'], gaps=result['gaps'])
@@ -273,6 +313,8 @@ class RunService:
                 if partial:
                     answer = partial + '\n\n[用户已终止回答]'
             if answer is not None:
+                if result is None:
+                    persist_sources(db, run, db.get(ChatSession, run.session_id).type)
                 msg = ChatMessage(session_id=run.session_id, is_user=False, content=answer)
                 db.add(msg)
                 db.flush()
@@ -292,7 +334,6 @@ class RunService:
     async def execute(self, uid, rid, content, model, documents, session_type=4, messages=None,
                       passages=None, kb_id=None, source_mode=None):
         active_tools = set()
-        usage = dict(decision_mode='smart_router' if session_type == 5 else 'pipeline', tool_statuses={})
 
         async def emit(kind, payload):
             fields = trace_payload(kind, payload, active_tools)
@@ -301,14 +342,6 @@ class RunService:
                 if not run:
                     raise asyncio.CancelledError
                 append(db, run, kind, fields)
-            if kind == 'query.rewritten':
-                usage.update(rewritten_query=fields['rewritten'], query_changed=fields['changed'])
-            elif kind == 'route.decided':
-                usage.update(fields)
-            elif kind == 'tool.finished':
-                usage['tool_statuses'][fields['name']] = fields['status']
-                if fields['name'] == 'search_docs' and fields.get('scope'):
-                    usage['kb_id'] = kb_id or 'public'
 
         async def trace(kind, **payload):
             await emit(kind, payload)
@@ -336,7 +369,7 @@ class RunService:
                     passages = lambda: self.public_for_run(uid, rid)
                 answer = await generate_answer(session_type, messages, model, trace,
                                                passages, self.knowledge.search, kb_id=kb_id, source_mode=source_mode)
-                self.finish(rid, 'completed', text=answer, usage=usage)
+                self.finish(rid, 'completed', text=answer)
         except AgentError as exc:
             await fail(exc.code)
         except TimeoutError:
@@ -347,7 +380,9 @@ class RunService:
 
     def purge(self):
         with self.db.begin() as db:
-            db.query(Event).filter(Event.created_at < datetime.now(timezone.utc).replace(tzinfo=None) - TTL).delete()
+            cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - TTL
+            expired = db.query(Run.id).filter(Run.started_at < cutoff, ~Run.status.in_(ACTIVE))
+            db.query(Event).filter(Event.run_id.in_(expired)).delete(synchronize_session=False)
 
     def recover(self):
         with self.db() as db:
