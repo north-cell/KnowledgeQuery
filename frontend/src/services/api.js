@@ -25,9 +25,10 @@ async function streamRequest(path, signal, body, guest = false) {
   const headers = {Accept:'text/event-stream'}
   if (guest) headers['X-Guest-Id'] = guestId.value
   else if (token.value) headers.Authorization = `Bearer ${token.value}`
-  if (body) headers['Content-Type'] = 'application/json'
+  const multipart = body instanceof FormData
+  if (body && !multipart) headers['Content-Type'] = 'application/json'
   const response = await fetch(API_BASE_URL + path, {
-    method:body ? 'POST' : 'GET', headers, signal, cache:'no-store', body:JSON.stringify(body),
+    method:body ? 'POST' : 'GET', headers, signal, cache:'no-store', body:multipart ? body : JSON.stringify(body),
   })
   if (response.status === 401) await handleUnauthorized(headers.Authorization)
   return response
@@ -59,6 +60,7 @@ export const accountApi = {
 
 // 聊天相关API
 export const chatApi = {
+  fetchImageBlob: async id => (await api.get('/chat/images/' + encodeURIComponent(id), {responseType:'blob'})).data,
   // 发送问题（旧方法，保留兼容性）
   sendQuestion: (question) => {
     return api.post('/chat/', { question });

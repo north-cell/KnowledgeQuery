@@ -35,11 +35,15 @@ export const user = ref(token.value ? readUser() : null)
 if (!token.value) saveStorage('user', null)
 export const isGuest = computed(() => !token.value)
 export const guestId = ref(deviceId())
-export const guestQuota = ref({limit:10, remaining:null, resetAt:null})
+export const guestQuota = ref({limit:10, remaining:null, resetAt:null, vision_limit:3, vision_remaining:null})
 
-export function updateQuota({limit, remaining, reset_at}) {
+export function updateQuota({limit, remaining, reset_at, vision_limit, vision_remaining, vision_enabled}) {
   if (remaining == null || !limit) return
-  guestQuota.value = {limit:Number(limit), remaining:Number(remaining), resetAt:reset_at}
+  const previous = guestQuota.value
+  guestQuota.value = {limit:Number(limit), remaining:Number(remaining), resetAt:reset_at,
+    vision_limit:Number(vision_limit ?? previous.vision_limit),
+    vision_remaining:vision_remaining == null ? previous.vision_remaining : Number(vision_remaining),
+    vision_enabled:vision_enabled ?? previous.vision_enabled}
 }
 
 let expiryNotice

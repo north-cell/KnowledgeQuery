@@ -76,7 +76,7 @@ def get_chat_session(db: Session, session_id: int, user_id: int):
         )
 
 # 删除聊天会话
-def delete_chat_session(db: Session, session_id: int, user_id: int):
+async def delete_chat_session(db: Session, session_id: int, user_id: int):
     try:
         session = db.query(ChatSession).filter(
             ChatSession.id == session_id,
@@ -90,14 +90,20 @@ def delete_chat_session(db: Session, session_id: int, user_id: int):
             )
         
         active = []
-        if session.type == 4 or settings.AGENT_ENABLED:
+        image_ids = []
+        if session.type in (4, 5) or settings.AGENT_ENABLED:
             from services.agent import service, Run, ACTIVE
-            active = [r.id for r in db.query(Run.id).filter(
-                Run.session_id == session_id, Run.status.in_(ACTIVE))]
+            for rid, state, usage in db.query(Run.id, Run.status, Run.usage_json).filter_by(session_id=session_id):
+                if state in ACTIVE:
+                    active.append(rid)
+                if image_id := (usage or {}).get('image', {}).get('id'):
+                    image_ids.append(image_id)
         db.delete(session)
         db.commit()
+        from .images import delete_images
         for rid in active:
             service.stop(rid)
+        await delete_images(user_id, image_ids)
         return {"message": "删除成功"}
     except HTTPException as e:
         raise e

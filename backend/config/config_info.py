@@ -6,6 +6,14 @@ class Settings(BaseSettings):
     AGENT_DEMO: bool = False
     AGENT_DECISION_MODE: Literal["native", "json"] = "native"
     AGENT_ENABLED: bool = True
+    VLM_MODEL: str = ""
+    VLM_BASE_URL: str = ""
+    VLM_API_KEY: str = ""
+    VLM_TIMEOUT: float = 30.0
+    VLM_MAX_TOKENS: int = 700
+    CHAT_UPLOAD_DIR: str = ""
+    GUEST_VISION_DAILY_LIMIT: int = 3
+    GUEST_VISION_IP_DAILY_LIMIT: int = 15
     GUEST_DAILY_LIMIT: int = 10
     GUEST_IP_DAILY_LIMIT: int = 50
     DEV_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"

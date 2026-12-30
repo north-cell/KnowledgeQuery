@@ -70,6 +70,7 @@ const summary = computed(()=>{
   for (const event of events.value) recordStep(state,event)
   return state
 })
+const vision = computed(() => summary.value.visionInfo || props.message?.visionInfo)
 const rewrite = computed(()=>events.value.find(e=>e.type==='query.rewritten')?.payload ??
   (run.value.usage?.rewritten_query && {original:run.value.question, changed:run.value.usage.query_changed,
     rewritten:run.value.usage.rewritten_query}))
@@ -206,6 +207,16 @@ async function stop() {
           <small v-if="!expired">工具调用 {{ tools.length }} 次</small>
           <button v-if="run.status && !done" class="action" :disabled="stopping" @click="stop">停止执行</button>
         </div>
+        <section v-if="vision" class="decision vision">
+          <b>图像识别线索</b>
+          <small>{{vision.image_quality==='blurry' ? '画面模糊' : vision.is_relic ? '文物或展签' : '未辨认出文物'}}
+            {{vision.image_quality==='occluded_or_glare' ? ' · 局部遮挡或反光' : ''}}</small>
+          <div class="tags"><span v-for="name in vision.candidate_names" :key="name">{{name}}</span></div>
+          <p v-if="vision.label_text">展签 · {{vision.label_text}}</p>
+          <p>{{[vision.category,vision.material,vision.dynasty_guess,vision.museum_hint].filter(Boolean).join(' · ')}}</p>
+          <p>{{vision.visual_features?.join('、') || vision.non_relic_reason}}</p>
+          <p v-if="vision.search_query">检索词 · {{vision.search_query}}</p>
+        </section>
         <section v-if="rewrite" class="decision" :class="{changed:rewrite.changed}">
           <b>问题改写</b>
           <template v-if="rewrite.changed">

@@ -55,7 +55,9 @@ def history(db, sid):
         by_run.setdefault(entry.run_id, []).append(entry.public())
     for run in db.query(Run).filter_by(session_id=sid):
         item = dict(**summary(run), error_code=run.error_code)
-        info[run.user_message_id] = item
+        info[run.user_message_id] = item.copy()
+        if image := (run.usage_json or {}).get('image'):
+            info[run.user_message_id]['image'] = image
         if run.assistant_message_id:
             info[run.assistant_message_id] = dict(**item, usage=run.usage_json, evidence=by_run.get(run.id, []))
     return info
@@ -64,12 +66,15 @@ def history(db, sid):
 def persist_sources(db, run, session_type):
     # The conditional terminal update owns this transaction. Replay the same
     # committed events even when cancel() ran outside the generation task.
-    usage = dict(decision_mode='smart_router' if session_type == 5 else 'pipeline', tool_statuses={})
+    usage = {**(run.usage_json or {}), 'decision_mode': 'smart_router' if session_type == 5 else 'pipeline',
+             'tool_statuses': {}}
     evidence, cypher, preview = [], '', None
-    kinds = ('query.rewritten', 'route.decided', 'tool.finished', 'evidence.ready')
+    kinds = ('vision.analyzed', 'query.rewritten', 'route.decided', 'tool.finished', 'evidence.ready')
     for event in db.query(Event).filter(Event.run_id == run.id, Event.type.in_(kinds)).order_by(Event.seq):
         payload = event.payload_json
-        if event.type == 'query.rewritten':
+        if event.type == 'vision.analyzed':
+            usage['vision'] = {k: v for k, v in payload.items() if k != '_at'}
+        elif event.type == 'query.rewritten':
             usage.update(rewritten_query=payload['rewritten'], query_changed=payload['changed'])
         elif event.type == 'route.decided':
             usage.update({k: payload[k] for k in ('source_mode', 'route', 'sources', 'reason', 'fallback')})
@@ -117,12 +122,12 @@ def selected_knowledge(session_type, source_mode, kb_id):
     return kb_id
 
 
-async def generate_answer(session_type, messages, model, trace, passages, retriever, kb_id=None, source_mode=None):
+async def generate_answer(session_type, messages, model, trace, passages, retriever, kb_id=None, source_mode=None, jpeg=None):
     from core.llm.router import answer_stream
     await trace('context.ready', count=len(messages))
     parts, buffer = [], ''
     last_emit = None
-    async for chunk in answer_stream(session_type, messages, model, trace, passages, retriever, kb_id, source_mode):
+    async for chunk in answer_stream(session_type, messages, model, trace, passages, retriever, kb_id, source_mode, jpeg):
         if not chunk:
             continue
         parts.append(chunk)
@@ -182,10 +187,13 @@ class RunService:
             redact(db, doc.id)
             db.delete(doc)
 
-    def create(self, uid, sid, content, key, model, legacy=False, kb_id=None, model_consent=False, source_mode=None):
+    def create(self, uid, sid, content, key, model, legacy=False, kb_id=None, model_consent=False, source_mode=None,
+               image=None, jpeg=None):
         request = [content, model] if kb_id is None else [content, model, kb_id, model_consent]
         if source_mode:
             request.append(source_mode)
+        if image:
+            request.append(image['id'])
         digest = hashlib.sha256(json.dumps(request).encode()).hexdigest()
         with self.db.begin() as db:
             session = db.query(ChatSession).filter(
@@ -214,10 +222,18 @@ class RunService:
                 except KnowledgeError as exc:
                     raise RunError(exc.status, exc.code) from None
             if legacy:
-                failed = db.query(Run.user_message_id).filter_by(session_id=sid, status='failed')
-                messages = [{'role': 'user' if msg.is_user else 'assistant', 'content': msg.content}
-                            for msg in db.query(ChatMessage).filter_by(session_id=sid)
-                            .filter(~ChatMessage.id.in_(failed)).order_by(ChatMessage.created_at, ChatMessage.id) if msg.content]
+                if image and session_type != 5:
+                    raise RunError(422, 'vision_requires_smart_mode')
+                turns = (db.query(ChatMessage, Run.usage_json, Run.status)
+                         .outerjoin(Run, Run.user_message_id == ChatMessage.id)
+                         .filter(ChatMessage.session_id == sid)
+                         .order_by(ChatMessage.created_at, ChatMessage.id))
+                for msg, usage, status in turns:
+                    if not msg.content or status == 'failed':
+                        continue
+                    clue = (usage or {}).get('vision', {}).get('summary')
+                    prefix = f'[用户上传文物图识别线索：{clue}] ' if msg.is_user and clue else ''
+                    messages.append(dict(role='user' if msg.is_user else 'assistant', content=prefix + msg.content))
                 messages.append({'role': 'user', 'content': content})
             elif not selected_kb:
                 if model != 'demo' and not model_consent:
@@ -236,12 +252,13 @@ class RunService:
             rid = uuid4().hex
             db.add(Run(id=rid, session_id=sid, user_message_id=msg.id,
                        client_request_id=key, request_hash=digest, status='queued',
+                       usage_json={'image': image} if image else {},
                        started_at=datetime.now(timezone.utc).replace(tzinfo=None), model=model))
             if selected_kb:
                 db.flush()
                 db.add(RunKnowledge(run_id=rid, kb_id=selected_kb))
         task = asyncio.create_task(self.execute(uid, rid, content, model, documents, session_type,
-                                                messages, passages, kb_id=selected_kb, source_mode=source_mode))
+                                                messages, passages, kb_id=selected_kb, source_mode=source_mode, jpeg=jpeg))
         self.tasks[rid] = task
         task.add_done_callback(lambda _: self.tasks.pop(rid, None))
         return dict(run_id=rid, status='queued')
@@ -319,6 +336,9 @@ class RunService:
                 db.add(msg)
                 db.flush()
                 run.assistant_message_id = msg.id
+            elif (run.usage_json or {}).get('image'):
+                # A later generation failure must not discard a successful observation.
+                persist_sources(db, run, 5)
             append(db, run, 'run.' + status, dict(error_code=error) if error else {})
             return True
 
@@ -332,7 +352,7 @@ class RunService:
             return passages
 
     async def execute(self, uid, rid, content, model, documents, session_type=4, messages=None,
-                      passages=None, kb_id=None, source_mode=None):
+                      passages=None, kb_id=None, source_mode=None, jpeg=None):
         active_tools = set()
 
         async def emit(kind, payload):
@@ -368,7 +388,8 @@ class RunService:
                 if session_type == 5 and (source_mode or 'auto') == 'auto':
                     passages = lambda: self.public_for_run(uid, rid)
                 answer = await generate_answer(session_type, messages, model, trace,
-                                               passages, self.knowledge.search, kb_id=kb_id, source_mode=source_mode)
+                                               passages, self.knowledge.search, kb_id=kb_id,
+                                               source_mode=source_mode, jpeg=jpeg)
                 self.finish(rid, 'completed', text=answer)
         except AgentError as exc:
             await fail(exc.code)

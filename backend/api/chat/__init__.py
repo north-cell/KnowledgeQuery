@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
+from services.chat.images import stream_payload, require_vision, prepare_image, read_image, delete_images
 from sqlalchemy.orm import Session
 from core.databases import get_db
 from core.auth.jwt import get_current_user, TokenData
@@ -182,7 +183,7 @@ async def delete_session(
     db: Session = Depends(get_db)
 ):
     try:
-        result = delete_chat_session(db, session_id, current_user.user_id)
+        await delete_chat_session(db, session_id, current_user.user_id)
         return {
             "code": 200,
             "message": "删除成功",
@@ -295,24 +296,48 @@ async def create_message(
             "data": None
         }
 
+@router.get('/images/{image_id}')
+async def get_image(image_id: str, current_user: TokenData = Depends(get_current_user)):
+    jpeg = await read_image(current_user.user_id, image_id)
+    return Response(jpeg, media_type='image/jpeg', headers={
+        'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Vary': 'Authorization',
+    })
+
+
 # 发送消息并获取AI流式回复
 @router.post("/sessions/{session_id}/stream", summary="发送消息并获取流式回复")
 async def create_stream_message(
     session_id: int,
-    request: MessageCreate,
+    http: Request,
     current_user: TokenData = Depends(get_current_user),
     db: Session = Depends(get_db),
     trace: bool = False
 ):
-    reject_archived_session(db, session_id, current_user.user_id)
-    if trace and settings.AGENT_ENABLED:
+    request, raw = await stream_payload(http, MessageCreate)
+    uid = current_user.user_id
+    if raw is not None:
+        mode = db.query(ChatSession.type).filter_by(id=session_id, user_id=uid).scalar()
+        if mode is None:
+            raise RunError(404, 'not_found')
+        require_vision(mode)
+        if not settings.AGENT_ENABLED:
+            raise RunError(503, 'vision_unconfigured')
+    else:
+        reject_archived_session(db, session_id, uid)
+    if (trace or raw is not None) and settings.AGENT_ENABLED:
         db.rollback()
         if not request.content.strip():
             raise RunError(422, 'invalid_request')
-        uid = current_user.user_id
-        run = service.create(uid, session_id, request.content, uuid4().hex,
-                             request.model or settings.AIHUBMIX_MODEL, legacy=True,
-                             kb_id=request.kb_id, model_consent=request.model_consent, source_mode=request.source_mode)
+        jpeg, image = await prepare_image(raw, uid) if raw is not None else (None, None)
+        try:
+            run = service.create(uid, session_id, request.content, uuid4().hex,
+                                 request.model or settings.AIHUBMIX_MODEL, legacy=True,
+                                 kb_id=request.kb_id, model_consent=request.model_consent,
+                                 source_mode=request.source_mode, image=image, jpeg=jpeg)
+        except Exception:
+            if image:
+                await delete_images(uid, [image['id']])
+            raise
         rid = run['run_id']
         batch = service.read(uid, rid, 0)
         return StreamingResponse(run_stream(service, uid, rid, 0, batch),

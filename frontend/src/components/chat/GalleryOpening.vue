@@ -1,7 +1,7 @@
 <script setup>
 import {TopRight} from '@element-plus/icons-vue'
 defineProps({mode:Number})
-defineEmits(['ask'])
+defineEmits(['ask','photo'])
 const titles = {
   1:['今日，','探寻何物？'], 2:['翻阅馆藏，','查找答案'], 3:['文物','有何关联？'],
   4:['文档问答',''], 5:['宫阙问知 · ','智能文博问答'],
@@ -11,7 +11,7 @@ const scopes = {
   2:'当前公共库收录：中国国家博物馆 923 节馆藏与参观资料（暂未收录故宫等其他馆藏）',
   3:'当前图谱收录：大英博物馆、普林斯顿大学艺术博物馆、哈佛艺术博物馆等海外藏中国文物',
   4:'归档只读',
-  5:'自动匹配中国国家博物馆 923 节馆藏资料与海外三馆（大英 / 普林斯顿 / 哈佛）文物图谱；通识科普亦可直接发问',
+  5:'自动匹配中国国家博物馆 923 节馆藏资料与海外三馆（大英 / 普林斯顿 / 哈佛）文物图谱。支持拍照或上传展品、展签照片核验馆藏。',
 }
 const samples = {
   1:[
@@ -56,6 +56,9 @@ const samples = {
     <p class="scope">{{ scopes[mode] }}</p>
     <slot />
     <div v-if="samples[mode].length" class="examples">
+      <button v-if="mode===5" class="photo-entry" @click="$emit('photo')">
+        <span>拍照/传图识文物</span>上传展品或展签，先看画面再验馆藏<el-icon><TopRight/></el-icon>
+      </button>
       <button v-for="[tag,question] in samples[mode]" :key="question" @click="$emit('ask',question)">
         <span>{{tag}}</span>{{question}}<el-icon><TopRight/></el-icon>
       </button>
@@ -73,6 +76,7 @@ br {display:none}
 h2 {max-width:60%;text-wrap:balance;font:600 clamp(30px,3.2vw,44px)/1.45 var(--song);margin:16px 0;color:#3b2c23;letter-spacing:2px;text-shadow:0 1px 10px #fff6dd}
 .scope {font:14px/1.65 var(--song);color:#735435;border-top:1px solid #d9bd91;padding:10px 0 14px;text-wrap:balance}
 .examples {margin-top:24px}
+.smart .photo-entry {border:1px solid #dec49f;background:#f8edd8;border-radius:24px;padding:9px 14px;color:#755331}
 @media(max-width:520px){.scope{font-size:12px;text-wrap:wrap}.examples{margin-top:12px}}
 button {width:100%;display:flex;align-items:center;gap:15px;border:none;border-bottom:1px solid #dac9ad80;color:#51443a;cursor:pointer;text-align:left;background:transparent;padding:16px 4px;font:inherit;font-size:15px}
 span {color:var(--cinnabar);white-space:nowrap;font:600 15px var(--song);letter-spacing:3px;border-right:1px solid #d5b98e;padding-right:15px}

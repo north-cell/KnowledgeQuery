@@ -2,6 +2,7 @@
   <GuideChat v-if="sessionType === 4" :key="currentSessionId" :sid="currentSessionId" :collapsed="sidebarCollapsed"
     @updated="emit('messages-updated')" />
   <div v-else class="main-content" :class="{ 'content-expanded': sidebarCollapsed, 'with-drawer':selectedRun }">
+    <PhotoLightbox ref="lightbox"/>
     <header class="mode-title" :class="{collapsed:sidebarCollapsed}">
       {{ modeNames[sessionType] }}
       <div v-if="isGuest" class="quota">
@@ -20,8 +21,9 @@
     </div>
     <div class="chat-content custom-scrollbar" ref="chatContentRef">
       <div v-if="chatMessages.length === 0" class="welcome">
-        <GalleryOpening :mode="sessionType" @ask="useExample">
-          <ChatComposer welcome ref="inputRef" v-model="userInput" v-model:library="personalId" v-model:consent="kbConsent"
+        <GalleryOpening :mode="sessionType" @ask="useExample" @photo="inputRef?.choosePhoto()">
+          <ChatComposer welcome ref="inputRef" :key="currentSessionId" v-model:photo="draftPhoto" :retry="retryPhoto" @preview="lightbox.show($event)"
+          v-model="userInput" v-model:library="personalId" v-model:consent="kbConsent"
           :smart="sessionType===5" :loading="loading" :source="sourceMode" :bases="bases" :fetching="fetching"
           @select="selectSource" @send="sendMessage" @stop="stopGenerating" />
         </GalleryOpening>
@@ -72,6 +74,13 @@
           <!-- 用户消息 -->
           <template v-else>
             <div class="message-content user-content">
+              <button v-if="message.localImageUrl" class="user-photo" aria-label="放大文物照片" @click="lightbox.show(message.localImageUrl)">
+                <img :src="message.localImageUrl" alt="已上传文物照片">
+              </button>
+              <div v-else-if="message.image" class="photo-note" :class="{skeleton:!message.imageFailed}">
+                {{message.imageFailed ? '原图已不可用' : '正在加载照片…'}}
+              </div>
+              <div v-else-if="message.hasImage" class="photo-note">已上传文物照片 · 游客图片仅本次浏览可见</div>
               <div class="message-text">{{ message.content }}</div>
             </div>
           </template>
@@ -81,7 +90,8 @@
 
     <!-- 输入区域 - 只在有消息时显示 -->
     <div class="chat-input-area" v-if="chatMessages.length > 0">
-      <ChatComposer ref="inputRef" v-model="userInput" v-model:library="personalId" v-model:consent="kbConsent"
+      <ChatComposer ref="inputRef" :key="currentSessionId" v-model:photo="draftPhoto" :retry="retryPhoto" @preview="lightbox.show($event)"
+          v-model="userInput" v-model:library="personalId" v-model:consent="kbConsent"
           :smart="sessionType===5" :loading="loading" :source="sourceMode" :bases="bases" :fetching="fetching"
           @select="selectSource" @send="sendMessage" @stop="stopGenerating" />
     </div>
@@ -98,7 +108,9 @@
 <script setup>
 import PalaceMark from '../PalaceMark.vue'
 import ChatComposer from './ChatComposer.vue'
-import {modeNames} from '../../services/stages'
+import PhotoLightbox from './PhotoLightbox.vue'
+import {withPhoto} from '../../utils/imageCompress'
+import {modeNames, visionErrors} from '../../services/stages'
 import {recordStep, restoreUsage, recommendations} from '../../services/routing'
 import GalleryOpening from './GalleryOpening.vue'
 import GuideChat from './GuideChat.vue'
@@ -108,7 +120,7 @@ import ExecutionDrawer from './ExecutionDrawer.vue'
 import PaneDivider from './PaneDivider.vue'
 import { legacy, frames, accept } from '../../services/stream'
 import { ref, reactive, nextTick, watch, onUnmounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { chatApi, agentApi, guestApi, knowledgeApi } from '../../services/api'
 import { isGuest, guestQuota, updateQuota, inviteLogin } from '../../stores/auth'
@@ -169,6 +181,39 @@ const userInput = ref('')
 const chatContentRef = ref(null)
 const inputRef = ref(null)
 const chatMessages = reactive([])
+const draftPhoto = ref(null)
+const retryPhoto = ref(false)
+watch(draftPhoto, photo => { if (!photo) retryPhoto.value = false }, {flush:'sync'})
+const lightbox = ref()
+const photoCache = new Map()
+const localPhotos = new Set()
+function photoUrl(blob) {
+  const url = URL.createObjectURL(blob)
+  localPhotos.add(url)
+  return url
+}
+function clearPhotos() {
+  lightbox.value?.close()
+  draftPhoto.value = null
+  photoCache.clear()
+  for (const url of localPhotos) URL.revokeObjectURL(url)
+  localPhotos.clear()
+}
+async function loadPhoto(message) {
+  const id = message.image.id
+  if (!photoCache.has(id)) {
+    const pending = chatApi.fetchImageBlob(id).then(blob => {
+      if (photoCache.get(id) === pending) return photoUrl(blob)
+    })
+    photoCache.set(id, pending)
+  }
+  const request = photoCache.get(id)
+  try {
+    message.localImageUrl = await request
+  } catch {
+    if (photoCache.get(id) === request) message.imageFailed = true
+  }
+}
 // 添加 abortController 用于终止请求
 const abortController = ref(null)
 const selectedRun = ref(null)
@@ -215,6 +260,7 @@ function closeExecution() {
 }
 watch(()=>props.currentSessionId,(sid)=>{
   if (sid === creatingId) return
+  clearPhotos()
   graphCache.clearCache()
   sourceMode.value = 'auto'
   personalId.value = ''
@@ -226,6 +272,7 @@ watch(()=>props.currentSessionId,(sid)=>{
   loading.value = false
 },{flush:'sync'})
 onUnmounted(() => {
+  clearPhotos()
   graphCache.clearCache()
   if (abortController.value && chatMessages.at(-1)?.localEvents) stopGenerating()
   else abortController.value?.abort()
@@ -289,6 +336,10 @@ async function followTrace(message, sid, controller, response = null) {
           message.stepPayload = event.payload
           recordStep(message, event)
           const p = event.payload
+          if (event.type === 'vision.analyzed') {
+            const question = chatMessages[chatMessages.indexOf(message) - 1]
+            if (question?.hasImage) question.visionSummary = p.summary
+          }
           if (event.type === 'evidence.ready') message.evidence = p.evidence
           if (event.type === 'tool.finished' && p.name === 'cypher.generate') message.cypher = p.cypher
           if (event.type === 'tool.finished' && p.name === 'neo4j.query' && p.status === 'ok' && p.result) {
@@ -366,7 +417,9 @@ const stopGenerating = async () => {
 }
 
 const sendMessage = async (overrideText, opts = {}) => {
-  const content = (overrideText ?? userInput.value).trim()
+  const draft = overrideText ?? userInput.value
+  const photo = props.sessionType === 5 && !overrideText ? draftPhoto.value : null
+  const content = draft.trim() || (photo ? '请帮我识别这件文物，并核验馆藏资料' : '')
   if (!content || loading.value) return
   const guest = isGuest.value
   if (guest && Array.from(content).length > 800) return ElMessage.warning('游客提问请控制在 800 字以内')
@@ -415,7 +468,14 @@ const sendMessage = async (overrideText, opts = {}) => {
   abortController.value = controller
   loading.value = true
   const history = guest ? recentHistory(chatMessages) : []
-  chatMessages.push({type:'user',content},{type:'system',content:''})
+  const question = {type:'user', content}
+  if (photo) {
+    question.hasImage = true
+    question.localImageUrl = photoUrl(photo)
+    if (guest) question.localPhoto = photo
+    draftPhoto.value = null
+  }
+  chatMessages.push(question,{type:'system',content:''})
   const message = chatMessages.at(-1)
   if (props.sessionType === 2) message.scope = guest || kbId.value === 'public' ? 'public' : 'personal'
   if (guest) Object.assign(message, {
@@ -426,22 +486,43 @@ const sendMessage = async (overrideText, opts = {}) => {
   await nextTick()
   scrollToBottom()
 
+  function restoreDraft() {
+    if (chatMessages.at(-1) !== message) return
+    chatMessages.splice(-2)
+    if (selectedRun.value === message) selectedRun.value = null
+    userInput.value = draft
+    if (photo) {
+      draftPhoto.value = photo
+      URL.revokeObjectURL(question.localImageUrl)
+      localPhotos.delete(question.localImageUrl)
+    }
+  }
   try {
     const response = guest
-      ? await guestApi.stream({session_type:props.sessionType, content, history, ...source}, controller.signal)
-      : await chatApi.sendStreamMessage(sid, {content, ...source, ...knowledge}, controller.signal)
+      ? await guestApi.stream(withPhoto({session_type:props.sessionType, content, history, ...source}, photo), controller.signal)
+      : await chatApi.sendStreamMessage(sid, withPhoto({content, ...source, ...knowledge}, photo), controller.signal)
     if (controller.signal.aborted || sid !== props.currentSessionId) return
     if (guest) updateQuota({
       limit:response.headers.get('X-Guest-Limit'), remaining:response.headers.get('X-Guest-Remaining'),
+      vision_limit:response.headers.get('X-Guest-Vision-Limit'),
+      vision_remaining:response.headers.get('X-Guest-Vision-Remaining'),
       reset_at:response.headers.get('X-Guest-Reset-At'),
     })
     if (!response.ok) {
       if (response.status === 401 && !guest) return
       const failure = await response.json().catch(()=>({}))
       if (controller.signal.aborted || sid !== props.currentSessionId) return
+      const code = failure.error?.code
+      if (photo && code === 'guest_vision_quota_exceeded') {
+        restoreDraft()
+        ElMessageBox.confirm(visionErrors[code], '今日识图已满', {
+          customClass:'palace-invite', confirmButtonText:'前往登录', cancelButtonText:'返回提问',
+        }).then(() => router.push('/login')).catch(() => {})
+        return
+      }
+      if (photo && visionErrors[code]) throw new Error(visionErrors[code])
       if (guest) {
-        chatMessages.splice(-2)
-        userInput.value = content
+        restoreDraft()
         if (failure.error?.code === 'guest_quota_exceeded') {
           updateQuota(failure.error)
           inviteLogin(router, true)
@@ -452,6 +533,7 @@ const sendMessage = async (overrideText, opts = {}) => {
         return
       }
       const reason = {
+        run_active:'当前有回答正在生成，请稍后重试',
         index_not_ready:'所选知识库的向量索引尚未构建，请更新文档',
         model_consent_required:'请先确认资料发送授权',
         knowledge_not_found:'所选知识库不存在，请重新选择'
@@ -467,6 +549,12 @@ const sendMessage = async (overrideText, opts = {}) => {
       }
       Object.assign(message,{run_id:rid,sid,seq:0,status:'queued'})
       await followTrace(message,sid,controller,response)
+      if (photo && visionErrors[message.error_code] && sid === props.currentSessionId && !controller.signal.aborted) {
+        restoreDraft()
+        retryPhoto.value = true
+        if (guest) emit('refresh-quota')
+        ElMessage.warning(visionErrors[message.error_code])
+      }
     } else {
       // A server with AGENT_ENABLED=false continues using the original SSE format.
       for await (const chunk of legacy(response.body)) {
@@ -486,6 +574,13 @@ const sendMessage = async (overrideText, opts = {}) => {
     if (controller.signal.aborted) {
       if (!guest && !message.run_id && message.content) message.content += '\n\n[用户已终止回答]'
     } else {
+      if (photo && !message.content) {
+        restoreDraft()
+        retryPhoto.value = true
+        if (guest) emit('refresh-quota')
+        ElMessage.warning(error instanceof TypeError ? '网络连接中断，照片已保留，请重试' : error.message)
+        return
+      }
       if (guest) message.status = message.localRun.status = 'failed'
       message.content = message.content || '消息发送失败，请稍后再试。'
       ElMessage.error('发送消息失败: ' + error.message)
@@ -509,14 +604,25 @@ const loadMessages = (messages) => {
   userInput.value = ''
   if (!messages?.length) return
   if (isGuest.value) {
+    // The sidebar invokes loadMessages before the new session prop arrives.
+    // Recreate guest URLs after the previous session's URLs have been revoked.
+    for (const msg of messages) {
+      if (msg.localPhoto) delete msg.localImageUrl
+    }
     chatMessages.push(...messages)
-    nextTick(restoreLatestGraph)
+    nextTick(() => {
+      for (const msg of chatMessages) {
+        if (msg.localPhoto && !msg.localImageUrl) msg.localImageUrl = photoUrl(msg.localPhoto)
+      }
+      restoreLatestGraph()
+    })
     return
   }
   const answered = new Set(messages.filter(msg=>!msg.is_user && msg.run_id).map(msg=>msg.run_id))
   let pending
   for (const msg of messages) {
     chatMessages.push({...msg,type:msg.is_user?'user':'system'})
+    if (msg.is_user && msg.image) loadPhoto(chatMessages.at(-1))
     if (!msg.is_user) restoreUsage(chatMessages.at(-1), msg.usage)
     if (msg.is_user && msg.run_id && !answered.has(msg.run_id)) {
       chatMessages.push({
@@ -587,6 +693,10 @@ watch(() => chatMessages.length, () => {
 .assistant-mark {width:32px;height:32px;flex:none}
 .ai-content {min-width:0;flex:1}
 .user-message {justify-content:flex-end}
+.user-photo {display:block;max-width:min(220px,100%);border:1px solid #d9c5a0;background:#efe7d6;border-radius:6px;overflow:hidden;margin:0 0 8px auto;padding:0;cursor:zoom-in}
+.user-photo img {display:block;max-width:100%;max-height:180px;object-fit:contain}
+.photo-note {padding:6px 10px;background:#faf6ec;border:1px solid #d9c5a0;border-radius:6px;font-size:12px;color:#775839;margin-bottom:8px}
+.skeleton {height:108px;animation:pulse 1.4s infinite}
 .user-content {background:#f0e2cd;border-radius:10px 10px 2px 10px;padding:12px 18px;max-width:90%;white-space:pre-wrap;font-size:16px;line-height:1.7}
 .drawer-mask {display:none}
 @media(max-width:1000px) {

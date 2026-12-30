@@ -4,6 +4,9 @@ import json
 import re
 
 from . import CITATIONS, ai_llm, outside_public_collection, report
+from core.agent.contracts import AgentError
+from .vision import analyze_relic_image
+from .rag.prompts import MUSEUM_VISION_VERIFY_SYSTEM_PROMPT
 from .rag.cypher_generator import CypherGenerator
 from .rag.knowledge_graph import KnowledgeGraph, query_preview, UnsafeCypher
 from core.rag.citations import build_graph_evidence, numbered, passage_evidence, sanitize_graph_snapshot, tool_documents
@@ -160,7 +163,7 @@ def backup_source(query, route):
         return 'public_kb'
 
 
-async def smart_answer(query, mode, route, reason, fallback, model, trace, passages, retriever):
+async def smart_answer(query, mode, route, reason, fallback, model, trace, passages, retriever, vision=None):
     sources = ['public_kb', 'overseas_kg'] if route == 'both' else ([] if route == 'general_qa' else [route])
     await report(trace, 'route.decided', source_mode=mode, route=route, sources=sources.copy(),
                  reason=reason, fallback=fallback)
@@ -173,11 +176,24 @@ async def smart_answer(query, mode, route, reason, fallback, model, trace, passa
                     graph_query = ('仅检索下面对比问题的海外部分。国博由其他资料库提供，不作为图谱条件。'
                                    '海外三馆指大英博物馆、普林斯顿大学艺术博物馆、哈佛艺术博物馆。\n' + query)
                 return await search_graph(graph_query, trace)
-            return await search_docs(query, trace, passages, retriever, source == 'personal_kb')
+            doc_query = query
+            if vision and route == 'overseas_kg':
+                # On an empty overseas search, compare the object itself. Passing
+                # the foreign venue would suppress every public-library match.
+                doc_query = re.sub(r'大英(?:博物馆)?|普林斯顿(?:大学艺术博物馆)?|哈佛(?:艺术博物馆)?|'
+                                   r'british museum|princeton|harvard', '', query, flags=re.I).strip()
+                if not doc_query:
+                    return []
+            return await search_docs(doc_query, trace, passages, retriever, source == 'personal_kb')
 
-        results = await asyncio.gather(*(retrieve(source) for source in sources))
-        if mode == 'auto' and len(sources) == 1 and results[0] == []:
+        # Never turn an explicitly out-of-scope venue into a nearest-neighbour match.
+        outside = vision and mode == 'auto' and route == 'public_kb' and outside_public_collection(
+            query, vision['observation']['museum_hint'])
+        results = [] if outside else await asyncio.gather(*(retrieve(source) for source in sources))
+        if mode == 'auto' and len(sources) == 1 and results == [[]]:
             backup = backup_source(query, route)
+            if vision and route == 'overseas_kg':
+                backup = 'public_kb'
             if backup:
                 sources.append(backup)
                 await report(trace, 'route.decided', source_mode=mode, route='both', sources=sources,
@@ -187,17 +203,23 @@ async def smart_answer(query, mode, route, reason, fallback, model, trace, passa
         for items in results:
             for item in items or ():
                 evidence.append(dict(item, ref=str(len(evidence) + 1)))
-        if not evidence:
+        if not evidence and not vision:
             await report(trace, 'answer.started')
             if None in results:
                 yield '资料检索暂不可用或索引尚未就绪，当前没有足够依据，请稍后再试。'
             else:
                 yield f'在{"、".join(LABELS[s] for s in sources)}中暂未查到相关记录。为保证文博信息严谨，恕不臆测。'
             return
-        await report(trace, 'context.retrieved', count=len(evidence))
-        await report(trace, 'evidence.ready', evidence=evidence)
-        messages.insert(0, dict(role='system', content=MUSEUM_UNIFIED_SYSTEM_PROMPT +
-                                '\n编号资料：\n' + numbered(evidence)))
+        if evidence:
+            await report(trace, 'context.retrieved', count=len(evidence))
+            await report(trace, 'evidence.ready', evidence=evidence)
+        prompt = MUSEUM_UNIFIED_SYSTEM_PROMPT
+        if vision:
+            prompt = MUSEUM_VISION_VERIFY_SYSTEM_PROMPT
+            messages[0]['content'] = json.dumps(dict(vision, sources=sources, retrieval_error=None in results),
+                                                ensure_ascii=False)
+        messages.insert(0, dict(role='system', content=prompt +
+                                '\n编号资料：\n' + (numbered(evidence) if evidence else '无')))
     # The legacy prefix can span several streaming tokens.
     prefix = '【基于知识图谱】'
     start = ''
@@ -215,17 +237,55 @@ async def smart_answer(query, mode, route, reason, fallback, model, trace, passa
         yield start
 
 
-async def answer_stream(session_type, messages, model, trace, passages, retriever, kb_id, source_mode):
+def vision_route(query, mode, museum_hint=''):
+    if mode != 'auto':
+        return mode, '按指定来源核验'
+    if any(name in query.lower() for name in (*VENUES, 'british museum', 'princeton', 'harvard')):
+        return 'overseas_kg', '画面或附问指向海外三馆'
+    if outside_public_collection(query, museum_hint):
+        return 'public_kb', '所示场馆暂未收录，排除其他馆藏误匹配'
+    if '国博' in query or '国家博物馆' in query or 'national museum of china' in query.lower():
+        return 'public_kb', '画面或附问指向中国国家博物馆'
+    return 'both', '未限定馆名，同时核验国博与海外三馆'
+
+
+async def answer_stream(session_type, messages, model, trace, passages, retriever, kb_id, source_mode, jpeg=None):
     content = messages[-1]['content']
     history = normalize_rewrite_history(messages[:-1])
     mode = {1: 'general_qa', 2: 'personal_kb' if kb_id and kb_id != 'public' else 'public_kb',
             3: 'overseas_kg', 5: source_mode or 'auto'}[session_type]
-    query, route, reason, fallback = await decide(content, history, mode, model)
+    vision = None
+    if jpeg is not None:
+        if session_type != 5:
+            raise AgentError('vision_requires_smart_mode')
+        await report(trace, 'tool.started', name='vlm.analyze')
+        try:
+            observation = await analyze_relic_image(jpeg)
+        finally:
+            if isinstance(jpeg, memoryview):
+                jpeg.release()
+        fields = dict(observation.model_dump(), summary=observation.summary)
+        await report(trace, 'tool.finished', name='vlm.analyze', status='ok', **fields)
+        await report(trace, 'vision.analyzed', **fields)
+        if observation.needs_retake:
+            await report(trace, 'answer.started')
+            if re.search('真伪|真假|鉴定|估价|估个价|值多少钱', content):
+                yield '宫阙问知仅提供文物科普与馆藏核验，无法鉴定真伪或估价。\n\n'
+            yield ('照片较模糊，难以辨清器物或展签。' if observation.image_quality == 'blurry'
+                   else '这张照片里没有辨认出文物或展签，暂时无法核验馆藏。')
+            yield '\n\n请试试这样重拍：\n1. 略微侧身，避开玻璃反光。\n2. 靠近展签，拍清文字。\n3. 对准器物主体，等对焦稳定再拍。'
+            return
+        query = observation.verify_query(content)
+        route, reason = vision_route(query, mode, observation.museum_hint)
+        fallback = False
+        vision = dict(question=content, observation=fields)
+    else:
+        query, route, reason, fallback = await decide(content, history, mode, model)
     await report(trace, 'query.rewritten', original=content, rewritten=query, changed=query != content,
                  history_turns=min(3, sum(m['role'] == 'user' for m in history)))
     updated = [*history, dict(role='user', content=query)]
     if session_type == 5:
-        stream = smart_answer(query, mode, route, reason, fallback, model, trace, passages, retriever)
+        stream = smart_answer(query, mode, route, reason, fallback, model, trace, passages, retriever, vision)
     elif session_type == 2:
         stream = ai_llm.get_kb_streaming_response(updated, model=model, trace=trace, passages=passages,
                                                   retriever=retriever, top_k=3, kb_id=kb_id)

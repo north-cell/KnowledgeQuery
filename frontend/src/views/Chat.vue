@@ -265,6 +265,9 @@ watch(isGuest, () => {
 onMounted(async () => {
   window.addEventListener('focus', refreshQuota)
   if (isGuest.value) return refreshQuota()
+  guestApi.quota().then(({data}) => {
+    if (!isGuest.value) guestQuota.value.vision_enabled = data.vision_enabled
+  }).catch(() => {}) // The upload endpoint also checks availability.
   await loadChatSessions()
   if (isGuest.value) return
   // 加载最近的聊天会话

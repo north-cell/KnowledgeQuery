@@ -50,9 +50,15 @@ async def stream(service, uid, rid, after, batch):
             return
 
 
+VISION_FIELDS = ('is_relic', 'scene_type', 'image_quality', 'confidence', 'label_text', 'candidate_names',
+                 'category', 'dynasty_guess', 'material', 'museum_hint', 'search_query', 'summary',
+                 'visual_features', 'non_relic_reason')
+
+
 def trace_payload(kind, payload, active_tools):
     name = payload.get('name')
     keys = {
+        'vision.analyzed': VISION_FIELDS,
         'query.rewritten': ('original', 'rewritten', 'changed', 'history_turns'),
         'route.decided': ('source_mode', 'route', 'sources', 'reason', 'fallback'),
         'decision.finished': ('name',),
@@ -69,7 +75,9 @@ def trace_payload(kind, payload, active_tools):
         active_tools.add(name)
     elif kind == 'tool.finished':
         active_tools.discard(name)
-        if name == 'search_docs':
+        if name == 'vlm.analyze':
+            keys += VISION_FIELDS
+        elif name == 'search_docs':
             keys += ('documents', 'scope')
         elif name in ('cypher.generate', 'neo4j.query'):
             keys += ('cypher', 'result')

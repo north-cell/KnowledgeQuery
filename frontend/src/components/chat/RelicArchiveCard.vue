@@ -1,4 +1,5 @@
 <script setup>
+import PhotoLightbox from './PhotoLightbox.vue'
 import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {museumOfficialUrl, parseMuseumName, trusted} from '../../services/stream'
 import {adjacent, cleanField, imageUrl, isKind, materials, nodeName} from '../../services/relic'
@@ -65,7 +66,7 @@ onBeforeUnmount(() => observer.disconnect())
     <div class="catalogue" :class="{museum}">
       <div v-if="!museum" class="archive-frame">
         <button v-if="photo && state!=='failed'" class="photo" :class="state" :disabled="state!=='loaded'"
-          :aria-label="'放大查看' + title" @click="lightbox.showModal()">
+          :aria-label="'放大查看' + title" @click="lightbox.show(photo)">
           <img :key="photo" :src="photo" :alt="title" loading="lazy" decoding="async" referrerpolicy="no-referrer"
             @load="state='loaded'" @error="state='failed'">
           <span v-if="state==='loaded'">放大 ⤢</span>
@@ -109,13 +110,7 @@ onBeforeUnmount(() => observer.disconnect())
         @click="emit('ask',question,{preferSource:'overseas_kg'})">{{label}}</button>
       <small v-if="askingDisabled">回答生成中，请稍后追问</small>
     </div>
-    <Teleport to="body">
-      <dialog ref="lightbox" class="lightbox" :aria-label="title" @click.self="lightbox.close()">
-        <header>{{title}}<button autofocus aria-label="关闭影像" @click="lightbox.close()">×</button></header>
-        <img v-if="state==='loaded'" :src="photo" :alt="title" decoding="async" loading="lazy"
-          referrerpolicy="no-referrer" @error="lightbox.close(); state='failed'">
-      </dialog>
-    </Teleport>
+    <PhotoLightbox ref="lightbox" :title="title" @error="state='failed'"/>
   </article>
 </template>
 
@@ -146,11 +141,6 @@ p {margin:6px 0 0}
 footer {justify-content:space-between;border-top:1px solid #eadcc5;padding-top:9px}
 .questions button,.related button {border:1px solid #dec5a1;border-radius:18px;padding:5px 11px;font-size:12px;background:#fffaf0;max-width:100%;overflow-wrap:anywhere}
 .questions button:disabled {cursor:wait;color:#886f60;opacity:.7}
-.lightbox {background:#15120ff2;padding:0;margin:auto;color:white;border:0;width:100vw;height:100dvh;max-width:none;max-height:none;overflow-wrap:anywhere}
-.lightbox[open] {display:flex;flex-direction:column}
-.lightbox header {display:flex;align-items:center;justify-content:space-between;padding:10px 18px}
-.lightbox button {color:white;min-width:44px;height:44px;font-size:26px}
-.lightbox img {flex:1;min-height:0;object-fit:contain;width:100%;padding-bottom:12px}
 @container (min-width:520px) {
   .catalogue:not(.museum) {grid-template-columns:136px minmax(0,1fr)}
   .archive-frame {height:136px}

@@ -3,7 +3,9 @@ export const sourceLabels = {
 }
 
 export function recordStep(message, {type, payload}) {
-  if (type === 'query.rewritten') {
+  if (type === 'vision.analyzed') {
+    message.visionInfo = payload
+  } else if (type === 'query.rewritten') {
     message.rewrittenQuery = payload.changed ? payload.rewritten : ''
   } else if (type === 'route.decided') {
     message.routeInfo = payload
@@ -20,6 +22,7 @@ export function recordStep(message, {type, payload}) {
 
 export function restoreUsage(message, usage) {
   if (!usage) return
+  if (usage.vision) message.visionInfo = usage.vision
   const {route, source_mode, sources, fallback, reason} = usage
   if (route) message.routeInfo = {route, source_mode, sources, fallback, reason}
   if (usage.query_changed) message.rewrittenQuery = usage.rewritten_query
@@ -57,7 +60,8 @@ export function recentHistory(messages) {
     if (item.status === 'failed' || messages[i+1]?.status === 'failed' && item.type === 'user') continue
     const text = item.content?.trim().replace(/\[用户已终止回答\]$/, '').trim()
     if (!text || item.type !== 'user' && text.includes('恕不臆测')) continue
-    const chars = Array.from(text)
+    const clue = item.type === 'user' && item.visionSummary
+    const chars = Array.from(clue ? `[用户上传文物图识别线索：${clue}] ${text}` : text)
     const content = (item.type === 'user' ? chars : chars.slice(0,500)).slice(-remaining)
     remaining -= content.length
     history.unshift({role:item.type === 'user' ? 'user' : 'assistant', content:content.join('')})

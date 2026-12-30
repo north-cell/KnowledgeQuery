@@ -14,11 +14,13 @@ from core.databases.knowledge import KnowledgeDocument
 from services.agent import RunError, generate_answer
 from services.agent.events import sse, trace_payload
 from services.guest.limiter import GuestLimiter
+from services.chat.images import stream_payload, prepare_image, require_vision
 from services.knowledgebase import knowledge, KnowledgeError
 from core.llm.router import normalize_rewrite_history
 
 router = APIRouter()
-limiter = GuestLimiter(settings.GUEST_DAILY_LIMIT, settings.GUEST_IP_DAILY_LIMIT)
+limiter = GuestLimiter(settings.GUEST_DAILY_LIMIT, settings.GUEST_IP_DAILY_LIMIT,
+                       settings.GUEST_VISION_DAILY_LIMIT, settings.GUEST_VISION_IP_DAILY_LIMIT)
 
 
 class Turn(BaseModel):
@@ -58,10 +60,16 @@ def identity(request: Request):
 
 def headers(quota):
     return {'X-Guest-Remaining': str(quota['remaining']), 'X-Guest-Limit': str(quota['limit']),
+            'X-Guest-Vision-Limit': str(quota['vision_limit']),
+            'X-Guest-Vision-Remaining': str(quota['vision_remaining']),
             'X-Guest-Reset-At': quota['reset_at'], 'Cache-Control': 'no-store'}
 
 
 def exhausted(quota):
+    if quota['remaining']:
+        return JSONResponse({'error': dict(code='guest_vision_quota_exceeded', **quota,
+                             message='今日免费识图次数已用完，仍可继续文字提问或登录使用')},
+                            status_code=429, headers=headers(quota))
     return JSONResponse({'error': dict(code='guest_quota_exceeded', message='今日免费体验次数已用完，请登录后继续使用',
                                        limit=quota['limit'], remaining=0, reset_at=quota['reset_at'])},
                         status_code=429, headers=headers(quota))
@@ -70,7 +78,7 @@ def exhausted(quota):
 @router.get('/quota')
 async def get_quota(client=Depends(identity)):
     quota = await limiter.quota(*client)
-    return JSONResponse(quota, headers=headers(quota))
+    return JSONResponse(dict(quota, vision_enabled=bool(settings.VLM_MODEL.strip())), headers=headers(quota))
 
 
 def public_snapshot(preflight=False):
@@ -85,12 +93,15 @@ def public_snapshot(preflight=False):
         return knowledge.snapshot(db, 0, 'public')
 
 
-async def produce(queue, rid, question, passages):
+async def produce(queue, rid, question, passages, client, jpeg):
+    answered = False
     seq = 0
     active_tools = set()
 
     async def trace(kind, **payload):
-        nonlocal seq
+        nonlocal seq, answered
+        if kind == 'answer.delta':
+            answered = True
         payload = trace_payload(kind, payload, active_tools)
         seq += 1
         at = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
@@ -101,10 +112,13 @@ async def produce(queue, rid, question, passages):
         messages = [turn.model_dump() for turn in question.history]
         messages.append(dict(role='user', content=question.content))
         await generate_answer(question.session_type, messages, settings.AIHUBMIX_MODEL,
-                              trace, passages, knowledge.search, kb_id='public', source_mode=question.source_mode)
+                              trace, passages, knowledge.search, kb_id='public',
+                              source_mode=question.source_mode, jpeg=jpeg)
         await trace('run.completed')
     except Exception as exc:
         code = exc.code if isinstance(exc, AgentError) else 'generation_failed'
+        if jpeg is not None and not answered and code.startswith('vision_'):
+            await limiter.refund(*client, vision=True)
         logging.getLogger(__name__).warning('Guest run %s failed (%s)', rid, type(exc).__name__)
         for name in sorted(active_tools):
             await trace('tool.finished', name=name, status='timeout' if 'timeout' in code else 'error')
@@ -114,11 +128,11 @@ async def produce(queue, rid, question, passages):
 
 class GuestStream(StreamingResponse):
     """Own the reservation even if the client disconnects while sending headers."""
-    def __init__(self, guest, question, passages, quota):
-        self.guest = guest
+    def __init__(self, client, question, passages, quota, jpeg):
+        self.guest = client[0]
         rid = 'guest_' + str(uuid4())
         queue = asyncio.Queue(maxsize=32)
-        self.producer = asyncio.create_task(produce(queue, rid, question, passages))
+        self.producer = asyncio.create_task(produce(queue, rid, question, passages, client, jpeg))
         super().__init__(self.frames(queue), media_type='text/event-stream',
                          headers={**headers(quota), 'X-Run-ID': rid, 'X-Accel-Buffering': 'no'})
 
@@ -144,9 +158,13 @@ class GuestStream(StreamingResponse):
 
 
 @router.post('/stream')
-async def stream(request: Request, question: Question, client=Depends(identity)):
+async def stream(request: Request, client=Depends(identity)):
+    question, raw = await stream_payload(request, Question)
+    vision = raw is not None
+    if vision:
+        require_vision(question.session_type)
     guest, ip = client
-    error, quota = await limiter.reserve(guest, ip)
+    error, quota = await limiter.reserve(guest, ip, vision=vision)
     if error == 'guest_stream_busy':
         return JSONResponse({'error': dict(code=error, message='当前有回答正在生成，请稍候或先终止当前回答')},
                             status_code=409)
@@ -154,6 +172,8 @@ async def stream(request: Request, question: Question, client=Depends(identity))
         return exhausted(quota)
     started = False
     try:
+        jpeg = memoryview((await prepare_image(raw))[0]) if vision else None
+        del raw
         # Locked sources must have a usable snapshot before the debit.
         passages = None
         auto = question.session_type == 5 and question.source_mode == 'auto'
@@ -168,10 +188,10 @@ async def stream(request: Request, question: Question, client=Depends(identity))
                     raise
         if await request.is_disconnected():
             return JSONResponse({'error': {'code': 'client_disconnected'}}, status_code=499)
-        charged, quota = await limiter.charge(guest, ip)
+        charged, quota = await limiter.charge(guest, ip, vision=vision)
         if not charged:
             return exhausted(quota)
-        response = GuestStream(guest, question, passages, quota)
+        response = GuestStream(client, question, passages, quota, jpeg)
         started = True
         return response
     finally:
