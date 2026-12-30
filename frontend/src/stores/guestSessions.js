@@ -1,7 +1,7 @@
 import { reactive } from 'vue'
 import { readStorage, saveStorage } from './auth'
 
-export const SESSION_TYPE_TITLES = {1:'新对话', 2:'新知识库问答', 3:'新知识图谱问答'}
+export const SESSION_TYPE_TITLES = {1:'新对话', 2:'新知识库问答', 3:'新知识图谱问答', 5:'新智能对话'}
 export const questionTitle = content => Array.from(content).slice(0, 22).join('')
 
 const key = 'guest_sessions_v1'
@@ -9,15 +9,15 @@ const key = 'guest_sessions_v1'
 function lightweight(sessions) {
   return sessions.slice(0, 10).map(({id, type, title, messages}) => ({
     id, type, title,
-    messages:messages.slice(-30).map(({type, content, run_id, status, tool, scope}) =>
-      ({type, content, run_id, status, tool, scope})),
+    messages:messages.slice(-30).map(({type, content, run_id, status, tool, scope, routeInfo, rewrittenQuery, toolStatuses, allEmpty}) =>
+      ({type, content, run_id, status, tool, scope, routeInfo, rewrittenQuery, toolStatuses, allEmpty})),
   }))
 }
 
 function restore() {
   try {
     const sessions = JSON.parse(readStorage(key) || '[]')
-    return lightweight(sessions.filter(s => typeof s.id === 'string' && [1,2,3].includes(s.type)
+    return lightweight(sessions.filter(s => typeof s.id === 'string' && [1,2,3,5].includes(s.type)
       && typeof s.title === 'string' && Array.isArray(s.messages)
       && s.messages.every(m => ['user','system'].includes(m.type) && typeof m.content === 'string')))
   } catch {
@@ -63,14 +63,4 @@ export function saveGuestMessages(id, messages) {
   persistGuestSessions()
 }
 
-export function recentHistory(messages) {
-  const history = []
-  let remaining = 4000
-  for (const item of messages.slice(-6).reverse()) {
-    if (!remaining || !item.content) break
-    const content = Array.from(item.content).slice(-remaining)
-    remaining -= content.length
-    history.unshift({role:item.type === 'user' ? 'user' : 'assistant', content:content.join('')})
-  }
-  return history
-}
+export { recentHistory } from '../services/routing'

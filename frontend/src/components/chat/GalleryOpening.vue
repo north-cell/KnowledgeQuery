@@ -2,16 +2,19 @@
 import {TopRight} from '@element-plus/icons-vue'
 defineProps({mode:Number})
 defineEmits(['ask'])
-const titles = [[],['今日，','探寻何物？'],['翻阅馆藏，','查找答案'],['文物','有何关联？']]
-const scopes = [
-  '',
-  '文博科普问答 · 馆藏精准检索请切换「知识库问答」或「知识图谱问答」',
-  '当前公共库收录：中国国家博物馆 923 节馆藏与参观资料（暂未收录故宫等其他馆藏）',
-  '当前图谱收录：大英博物馆、普林斯顿大学艺术博物馆、哈佛艺术博物馆等海外藏中国文物',
-]
-const samples = [
-  [],
-  [
+const titles = {
+  1:['今日，','探寻何物？'], 2:['翻阅馆藏，','查找答案'], 3:['文物','有何关联？'],
+  4:['文档问答',''], 5:['宫阙问知 · ','智能文博问答'],
+}
+const scopes = {
+  1:'文博科普问答 · 馆藏精准检索请新建问知对话',
+  2:'当前公共库收录：中国国家博物馆 923 节馆藏与参观资料（暂未收录故宫等其他馆藏）',
+  3:'当前图谱收录：大英博物馆、普林斯顿大学艺术博物馆、哈佛艺术博物馆等海外藏中国文物',
+  4:'归档只读',
+  5:'自动匹配中国国家博物馆 923 节馆藏资料与海外三馆（大英 / 普林斯顿 / 哈佛）文物图谱；通识科普亦可直接发问',
+}
+const samples = {
+  1:[
     ['建筑','故宫太和殿为什么采用重檐庑殿顶？'],
     ['工艺','古代青铜器的块范铸造法是怎样的？'],
     ['陶瓷','宋代汝窑瓷器的釉色有什么特点？'],
@@ -19,7 +22,7 @@ const samples = [
     ['壁画','敦煌莫高窟壁画常用哪些颜料？'],
     ['礼制','良渚文化的玉琮有什么用途？'],
   ],
-  [
+  2:[
     ['凤冠','孝端皇后九龙九凤冠是在哪里出土的？采用了哪些制作工艺？'],
     ['青铜','后母戊青铜方鼎有多重？鼎耳是怎样铸造的？'],
     ['铭文','利簋铭文记载了什么历史事件？'],
@@ -27,21 +30,28 @@ const samples = [
     ['瓷器','青花云龙纹罐上绘有哪些纹饰？使用了什么青料？'],
     ['钱币','大明通行宝钞为什么逐渐退出流通？'],
   ],
-  [
+  3:[
     ['大英','大英博物馆的青花瓷算盘架是什么年代的？'],
     ['大英','大英博物馆的青花缠枝牡丹纹碗有哪些纹饰？'],
     ['普林斯顿','普林斯顿大学艺术博物馆的清芬斋墨锭尺寸是多少？'],
     ['普林斯顿','普林斯顿大学艺术博物馆的《一枝茉莉》采用了什么绘画形式？'],
     ['哈佛','哈佛艺术博物馆的四蝉玉环属于什么年代，尺寸是多少？'],
     ['哈佛','哈佛艺术博物馆的直颈梅瓶来自哪个窑口？'],
-  ]
-]
+  ],
+  4:[],
+  5:[
+    ['国博','介绍一下中国国家博物馆的人面鱼纹彩陶盆'],
+    ['海外','大英博物馆收藏了哪些清代瓷器或特色文物？'],
+    ['跨馆','有哪些著名的唐代青铜器或陶瓷藏品？'],
+    ['工艺','中国古代青铜器常用的“块范法”是什么工艺？'],
+  ],
+}
 </script>
 <template>
-  <section class="opening">
+  <section class="opening" :class="{smart:mode===5}">
     <div class="art">
-      <small>博物馆知识问答</small>
-      <h2>{{ titles[mode][0] }}<br />{{ titles[mode][1] }}</h2>
+      <small v-if="mode!==5">博物馆知识问答</small>
+      <h2>{{ titles[mode][0] }}<br :class="{break:mode===5}" />{{ titles[mode][1] }}</h2>
     </div>
     <p class="scope">{{ scopes[mode] }}</p>
     <slot />
@@ -69,5 +79,16 @@ span {color:var(--cinnabar);white-space:nowrap;font:600 15px var(--song);letter-
 .el-icon {margin-left:auto;color:#9f8058;transition:transform .25s}
 button:hover {color:var(--cinnabar)}
 button:hover .el-icon {transform:translate(2px,-2px)}
-@media(max-width:700px){br{display:block}.art {min-height:175px}.art:before{inset:0 -16px 0 20%;opacity:.65}h2{max-width:58%;font-size:clamp(22px,6.7vw,28px);letter-spacing:1px}button{font-size:14px;gap:10px}span{padding-right:10px}}
+@media(max-width:700px){br{display:block}.art {min-height:175px}.art:before{inset:0 0 0 20%;opacity:.65}h2{max-width:58%;font-size:clamp(22px,6.7vw,28px);letter-spacing:1px}button{font-size:14px;gap:10px}span{padding-right:10px}}
+.break {display:block}
+.smart .art {min-height:clamp(150px,24vh,240px);margin-bottom:10px}
+.smart h2 {margin:0}
+@media(max-width:520px){
+  .smart .art {min-height:109px;margin-bottom:6px}
+  .smart .scope {margin:0;padding:7px 0}
+  .smart .examples {margin-top:8px}
+  .smart button {font-size:13px;line-height:1.45;gap:7px;padding:8px 0;min-height:44px}
+  .smart span {font-size:13px;letter-spacing:1px;padding-right:7px}
+  .smart .el-icon {flex:none}
+}
 </style>

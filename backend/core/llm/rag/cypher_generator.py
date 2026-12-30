@@ -106,12 +106,22 @@ RETURN r, rel, m ORDER BY r.name LIMIT 10
 """
         
         messages = [
-            {"role": "system", "content": CYPHER_GENERATION_SYSTEM_PROMPT + examples},
+            {"role": "system", "content": CYPHER_GENERATION_SYSTEM_PROMPT + examples +
+             "对于按时代、材质或器类列举藏品，请一并匹配并返回所在博物馆及关系 r, rel, m，便于核验来源。"
+             "陶瓷可在名称、类型、材质和描述中按包含陶或瓷匹配。朝代需兼顾唐、唐代、唐朝等名称变体。"
+             "整个问题只生成一条只读查询，多个器类用 OR 合并。"},
             {"role": "user", "content": f"请为以下问题生成Cypher查询语句：\n{question}"}
         ]
         
         try:
-            response = await self.llm_client.get_response(messages)
+            if hasattr(self.llm_client, 'async_client'):
+                client = self.llm_client.async_client.with_options(max_retries=0, timeout=25)
+                result = await client.chat.completions.create(
+                    model=self.llm_client.model, messages=messages, temperature=0,
+                    extra_body={'thinking': {'type': 'disabled'}})
+                response = result.choices[0].message.content
+            else:
+                response = await self.llm_client.get_response(messages)
             # 提取反引号中的内容
             if "```" in response:
                 response = response.split("```")[1].strip()

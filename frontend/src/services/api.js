@@ -65,7 +65,7 @@ export const chatApi = {
   },
   
   // 创建新聊天会话
-  createSession: (title = "新对话", type = 1) => {
+  createSession: (title = "新对话", type = 5) => {
     return api.post('/chat/sessions', { title, type });
   },
   

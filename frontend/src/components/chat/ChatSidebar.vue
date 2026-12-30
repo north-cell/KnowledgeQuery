@@ -9,9 +9,8 @@
     </div>
     <div class="sidebar-content">
       <nav class="main-menu" aria-label="新建会话">
-        <button v-for="type in [1,2,3]" :key="type" class="chat-button" :class="{primary:type===1}" @click="createNewSession(type)">
-          <el-icon><component :is="icons[type]"/></el-icon>
-          {{ labels[type] }}
+        <button class="chat-button primary" @click="createNewSession(5)">
+          <el-icon><MagicStick/></el-icon> 新建问知对话
           <el-icon class="add"><Plus/></el-icon>
         </button>
         <button class="chat-button knowledge-link" @click="isGuest ? inviteLogin(router) : router.push('/knowledgebase')">
@@ -26,8 +25,8 @@
             :class="['submenu-item', currentSessionId === session.id ? 'active' : '']"
             @click="switchSession(session.id)"
           >
-            <el-icon><component :is="icons[session.type]"/></el-icon>
-            <button class="session-title" :title="session.title">{{ session.title }}</button>
+            <el-icon :title="labels[session.type]"><component :is="icons[session.type]"/></el-icon>
+            <button class="session-title" :title="labels[session.type] + ' · ' + session.title">{{ session.title }}</button>
             <div class="session-actions">
               <el-dropdown trigger="click" @click.stop>
                 <el-icon><MoreFilled /></el-icon>
@@ -104,9 +103,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { chatApi } from '../../services/api'
 import PalaceMark from '../PalaceMark.vue'
-import { ChatLineRound, Reading, Connection, Document, Edit, Delete, Plus, MoreFilled, SwitchButton, Fold, ArrowUp } from '@element-plus/icons-vue'
-const icons = {1:ChatLineRound, 2:Reading, 3:Connection, 4:Document}
-const labels = {1:'新建会话',2:'知识库问答',3:'知识图谱问答'}
+import { MagicStick, ChatLineRound, Reading, Connection, Document, Edit, Delete, Plus, MoreFilled, SwitchButton, Fold, ArrowUp } from '@element-plus/icons-vue'
+const icons = {1:ChatLineRound, 2:Reading, 3:Connection, 4:Document, 5:MagicStick}
+const labels = {1:'博物馆问答',2:'知识库问答',3:'知识图谱问答',4:'文档问答（归档）',5:'智能问知'}
 
 const props = defineProps({
   currentSessionId: {
@@ -149,7 +148,7 @@ const switchSession = (sessionId) => {
 }
 
 // 创建新会话
-const createNewSession = async (sessionType = 1) => {
+const createNewSession = async (sessionType = 5) => {
   try {
     const title = SESSION_TYPE_TITLES[sessionType] || '新对话'
     
@@ -269,8 +268,8 @@ button:focus-visible,.submenu-item:focus-within {outline:2px solid #f1d9a5;outli
 .el-icon {font-size:18px;flex:none}
 .add {font-size:14px;opacity:.75}
 .chat-button:hover,.submenu-item:hover,.submenu-item.active,.submenu-item:focus-within {background:#ffedc821}
-.primary {background:#f4dfb8;color:#72211b;margin-bottom:7px;font-weight:600;height:47px}
-.primary:hover {background:#ffeecf}
+.primary {background:#942e25;color:#fff8e9;border:1px solid #d5aa72;margin-bottom:7px;font-weight:600;height:47px}
+.primary:hover {background:#a93b30}
 .history-title {margin:27px 12px 12px;color:#e4b996;font-size:12px;letter-spacing:2px}
 .history-title:after {content:"";height:1px;background:#efd4ae47;flex:1}
 .submenu-item {font-size:14px;cursor:pointer;margin:3px 0;color:#f8e4cc;min-height:40px}

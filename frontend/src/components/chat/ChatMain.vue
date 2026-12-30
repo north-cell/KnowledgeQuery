@@ -3,7 +3,7 @@
     @updated="emit('messages-updated')" />
   <div v-else class="main-content" :class="{ 'content-expanded': sidebarCollapsed }">
     <header class="mode-title" :class="{collapsed:sidebarCollapsed}">
-      {{ ['','博物馆问答','知识库问答','知识图谱问答'][sessionType] }}
+      {{ modeNames[sessionType] }}
       <div v-if="isGuest" class="quota">
         <b>游客试玩 · </b>剩 {{ guestQuota.remaining ?? '…' }}<b>/{{guestQuota.limit}}</b> 次
         <button @click="router.push('/login')">登录</button>
@@ -21,22 +21,9 @@
     <div class="chat-content custom-scrollbar" ref="chatContentRef">
       <div v-if="chatMessages.length === 0" class="welcome">
         <GalleryOpening :mode="sessionType" @ask="useExample">
-          <!-- 中间大型搜索框 -->
-          <div class="center-search">
-            <el-input v-model="userInput" placeholder="想了解哪件藏品，或哪段历史？" :disabled="loading" type="textarea" :rows="3"
-              resize="none" @keydown.enter.exact="handleEnterKeyPress" ref="centerInputRef" class="welcome-input" />
-
-            <div class="welcome-button-group">
-              <div class="input-actions">
-                <el-button type="primary" size="large" :disabled="loading || !userInput.trim()" @click="sendMessage"
-                  class="welcome-button">
-                  开始提问 <el-icon class="el-icon--right">
-                    <Position />
-                  </el-icon>
-                </el-button>
-              </div>
-            </div>
-          </div>
+          <ChatComposer welcome ref="inputRef" v-model="userInput" v-model:library="personalId" v-model:consent="kbConsent"
+          :smart="sessionType===5" :loading="loading" :source="sourceMode" :bases="bases" :fetching="fetching"
+          @select="selectSource" @send="sendMessage" @stop="stopGenerating" />
         </GalleryOpening>
       </div>
 
@@ -47,7 +34,7 @@
           <template v-if="message.type !== 'user'">
             <PalaceMark class="assistant-mark"/>
             <div class="message-content ai-content">
-              <RunTimeline v-if="message.run_id" :run="message" :mode="sessionType" @open="showExecution" />
+              <RunTimeline v-if="message.run_id && pendingStatus(message.status)" :run="message" :mode="sessionType" @open="showExecution" />
               <div v-if="loading && index === chatMessages.length - 1 && message.content === ''"
                 class="typing-indicator">
                 <span></span>
@@ -60,9 +47,11 @@
               </div>
               <div v-else class="message-text markdown-body">
                 <v-md-preview :text="message.content" />
-                <div v-if="showRecommendations(message)" class="recommendations">
+                <RunTimeline v-if="message.run_id && !pendingStatus(message.status)" :run="message"
+                  :mode="sessionType" @open="showExecution" />
+                <div v-if="recommendations(message,sessionType).length" class="recommendations">
                   <p>试试这些馆内收录文物</p>
-                  <button v-for="question in recommendations[sessionType]" :key="question"
+                  <button v-for="question in recommendations(message,sessionType)" :key="question"
                     :disabled="loading" @click="fillRecommendation(question)">{{question}}</button>
                 </div>
                 <div v-if="message.content" class="message-actions">
@@ -91,16 +80,9 @@
 
     <!-- 输入区域 - 只在有消息时显示 -->
     <div class="chat-input-area" v-if="chatMessages.length > 0">
-      <el-input v-model="userInput" placeholder="想了解哪件藏品，或哪段历史？" :disabled="loading" type="textarea" :rows="2"
-        resize="none" @keydown.enter.exact="handleEnterKeyPress" ref="inputRef" />
-      <div class="input-actions">
-        <el-button v-if="loading" type="primary" @click="stopGenerating" :icon="CircleClose">终止回答</el-button>
-        <el-button v-else type="primary" :disabled="!userInput.trim()" @click="sendMessage">
-          发送 <el-icon class="el-icon--right">
-            <Position />
-          </el-icon>
-        </el-button>
-      </div>
+      <ChatComposer ref="inputRef" v-model="userInput" v-model:library="personalId" v-model:consent="kbConsent"
+          :smart="sessionType===5" :loading="loading" :source="sourceMode" :bases="bases" :fetching="fetching"
+          @select="selectSource" @send="sendMessage" @stop="stopGenerating" />
     </div>
   </div>
   <PaneDivider v-if="sessionType!==4 && selectedRun" side="right" />
@@ -111,6 +93,9 @@
 
 <script setup>
 import PalaceMark from '../PalaceMark.vue'
+import ChatComposer from './ChatComposer.vue'
+import {modeNames} from '../../services/stages'
+import {recordStep, restoreUsage, recommendations} from '../../services/routing'
 import GalleryOpening from './GalleryOpening.vue'
 import GuideChat from './GuideChat.vue'
 import KnowledgePicker from './KnowledgePicker.vue'
@@ -121,11 +106,10 @@ import { legacy, frames, accept } from '../../services/stream'
 import { ref, reactive, nextTick, watch, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
-import { chatApi, agentApi, guestApi } from '../../services/api'
+import { chatApi, agentApi, guestApi, knowledgeApi } from '../../services/api'
 import { isGuest, guestQuota, updateQuota, inviteLogin } from '../../stores/auth'
 import { newGuestSession, nameGuestSession, questionTitle, saveGuestMessages, recentHistory } from '../../stores/guestSessions'
-// 修改导入，添加更多图标
-import { Position, Document, CircleClose } from '@element-plus/icons-vue'
+import { Document } from '@element-plus/icons-vue'
 
 // 导入 VMdEditor 和 VMdPreview
 import VMdPreview from '@kangc/v-md-editor/lib/preview';
@@ -153,16 +137,36 @@ const props = defineProps({
   },
   sessionType: {
     type: Number,
-    default: 1
+    default: 5
   }
 })
 
 const emit = defineEmits(['session-created', 'messages-updated', 'refresh-quota'])
 
 const router = useRouter()
-const recommendations = {
-  2:['孝端皇后九龙九凤冠有何特色？','介绍一下后母戊青铜方鼎','人面鱼纹彩陶盆是什么年代的？'],
-  3:['大英博物馆的青花瓷算盘架是什么？','普林斯顿大学艺术博物馆的清芬斋墨锭','哈佛艺术博物馆的四蝉玉环'],
+const sourceMode = ref('auto')
+const personalId = ref('')
+const bases = ref([])
+const fetching = ref(false)
+let creatingId
+
+async function selectSource(mode) {
+  if (mode === 'personal_kb' && isGuest.value) return inviteLogin(router)
+  if (mode !== sourceMode.value) kbConsent.value = false
+  sourceMode.value = mode
+  if (mode !== 'personal_kb' || fetching.value) return
+  fetching.value = true
+  try {
+    const {data} = await knowledgeApi.list()
+    bases.value = data.data.filter(kb => kb.visibility === 'private')
+    if (!bases.value.some(kb => kb.id === personalId.value)) personalId.value = ''
+  } catch {
+    bases.value = []
+    personalId.value = ''
+    if (sourceMode.value === mode) ElMessage.warning('知识库列表加载失败，请重新选择')
+  } finally {
+    fetching.value = false
+  }
 }
 const loading = ref(false)
 const kbId = ref('public')
@@ -171,7 +175,6 @@ const kbReady = ref(isGuest.value)
 const userInput = ref('')
 const chatContentRef = ref(null)
 const inputRef = ref(null)
-const centerInputRef = ref(null)
 const chatMessages = reactive([])
 // 添加 abortController 用于终止请求
 const abortController = ref(null)
@@ -191,7 +194,10 @@ function closeExecution() {
   selectedRun.value = null
   nextTick(()=>executionTrigger?.focus())
 }
-watch(()=>props.currentSessionId,()=>{
+watch(()=>props.currentSessionId,(sid)=>{
+  if (sid === creatingId) return
+  sourceMode.value = 'auto'
+  personalId.value = ''
   kbId.value = 'public'
   kbConsent.value = false
   selectedRun.value = null
@@ -208,14 +214,7 @@ onUnmounted(() => {
 // 使用示例问题
 const useExample = (question) => {
   userInput.value = question
-  nextTick(() => (centerInputRef.value || inputRef.value)?.focus())
-}
-
-function showRecommendations(message) {
-  if (message.tool !== 'empty') return false
-  // Older guest records predate scope and always used the public library.
-  const scope = message.scope ?? (isGuest.value ? 'public' : null)
-  return props.sessionType === 3 || (props.sessionType === 2 && scope === 'public')
+  nextTick(() => inputRef.value?.focus())
 }
 
 function fillRecommendation(question) {
@@ -228,17 +227,6 @@ const scrollToBottom = () => {
   if (chatContentRef.value) {
     chatContentRef.value.scrollTop = chatContentRef.value.scrollHeight
   }
-}
-
-// 处理回车键
-const handleEnterKeyPress = (e) => {
-  // 如果按下了Shift键+回车，允许换行
-  if (e.isComposing || e.shiftKey) {
-    return;
-  }
-
-  e.preventDefault()
-  sendMessage();
 }
 
 // 复制消息内容
@@ -278,10 +266,7 @@ async function followTrace(message, sid, controller, response = null) {
           }
           message.step = event.type
           message.stepPayload = event.payload
-          if (event.type === 'tool.finished') {
-            message.tool = event.payload.status
-            if (event.payload.scope) message.scope = event.payload.scope
-          }
+          recordStep(message, event)
           if (event.type === 'answer.delta') {
             message.content += event.payload.text
             await nextTick()
@@ -305,6 +290,7 @@ async function followTrace(message, sid, controller, response = null) {
       if (controller.signal.aborted || sid !== props.currentSessionId) return
       if (!pendingStatus(data.status)) {
         Object.assign(message,{status:data.status,error_code:data.error_code,closed:true})
+        restoreUsage(message, data.usage)
         if (data.content != null) message.content = data.content
         return
       }
@@ -359,6 +345,15 @@ const sendMessage = async () => {
     ElMessage.warning('请选择知识库并确认个人资料发送授权')
     return
   }
+  const smart = props.sessionType === 5
+  const personal = smart && sourceMode.value === 'personal_kb'
+  if (personal && (guest || fetching.value || !personalId.value || !kbConsent.value)) {
+    ElMessage.warning(!personalId.value ? '请先选择个人知识库' : '请确认个人资料发送授权')
+    return
+  }
+  const source = smart ? {source_mode:sourceMode.value} : {}
+  const knowledge = personal || props.sessionType === 2
+    ? {kb_id:personal ? personalId.value : kbId.value, model_consent:kbConsent.value} : {}
   loading.value = true
   if (!props.currentSessionId) {
     try {
@@ -366,8 +361,11 @@ const sendMessage = async () => {
         : (await chatApi.createSession('新对话',props.sessionType)).data.data
       if (guest !== isGuest.value || props.currentSessionId) return
       if (!session?.id) throw new Error()
+      creatingId = session.id
       emit('session-created', session)
       await nextTick()
+      creatingId = undefined
+      if (props.currentSessionId !== session.id) return
     } catch (error) {
       loading.value = false
       if (error.response?.status === 401) return
@@ -380,7 +378,7 @@ const sendMessage = async () => {
   const controller = new AbortController()
   abortController.value = controller
   loading.value = true
-  const history = guest && props.sessionType === 1 ? recentHistory(chatMessages) : []
+  const history = guest ? recentHistory(chatMessages) : []
   chatMessages.push({type:'user',content},{type:'system',content:''})
   const message = chatMessages.at(-1)
   if (props.sessionType === 2) message.scope = guest || kbId.value === 'public' ? 'public' : 'personal'
@@ -393,10 +391,9 @@ const sendMessage = async () => {
   scrollToBottom()
 
   try {
-    const knowledge = props.sessionType === 2 ? {kb_id:kbId.value, model_consent:kbConsent.value} : {}
     const response = guest
-      ? await guestApi.stream({session_type:props.sessionType, content, history}, controller.signal)
-      : await chatApi.sendStreamMessage(sid, {content, ...knowledge}, controller.signal)
+      ? await guestApi.stream({session_type:props.sessionType, content, history, ...source}, controller.signal)
+      : await chatApi.sendStreamMessage(sid, {content, ...source, ...knowledge}, controller.signal)
     if (controller.signal.aborted || sid !== props.currentSessionId) return
     if (guest) updateQuota({
       limit:response.headers.get('X-Guest-Limit'), remaining:response.headers.get('X-Guest-Remaining'),
@@ -484,6 +481,7 @@ const loadMessages = (messages) => {
   let pending
   for (const msg of messages) {
     chatMessages.push({...msg,type:msg.is_user?'user':'system'})
+    if (!msg.is_user) restoreUsage(chatMessages.at(-1), msg.usage)
     if (msg.is_user && msg.run_id && !answered.has(msg.run_id)) {
       chatMessages.push({
         type:'system',content:'',run_id:msg.run_id,status:msg.status,error_code:msg.error_code,
@@ -528,11 +526,7 @@ watch(() => chatMessages.length, () => {
 .chat-content {flex:1;min-height:0;overflow:auto}
 .welcome,.message-list,.chat-input-area {width:min(760px,calc(100% - 36px));margin:auto}
 .welcome {padding:clamp(20px,6vh,80px) 0 36px}
-.center-search,.chat-input-area {border:1px solid #d6bd97;background:#fffdf8;border-radius:10px;padding:16px 18px;box-shadow:0 8px 28px #713c140a}
-.center-search:focus-within,.chat-input-area:focus-within {border-color:#a65c43}
-.welcome-button-group,.message,.streaming-indicator {display:flex;align-items:center;gap:12px}
-.welcome-button-group {justify-content:flex-end;margin-top:5px}
-.input-actions {display:flex;align-items:center;justify-content:flex-end}
+.message,.streaming-indicator {display:flex;align-items:center;gap:12px}
 .mode-title {justify-content:space-between;gap:6px}
 .quota,.collection {color:#775839;font:13px/1.6 "Microsoft YaHei",sans-serif;letter-spacing:0}
 .quota {white-space:nowrap}
@@ -546,10 +540,6 @@ watch(() => chatMessages.length, () => {
 .recommendations button {max-width:100%;font:inherit;cursor:pointer;white-space:normal;overflow-wrap:anywhere;text-align:left;
   background:#fcf5e8;color:var(--cinnabar);border:1px solid #dec49f;padding:6px 12px;border-radius:18px}
 .recommendations button:hover {background:#f4e2c7}
-:deep(.el-textarea__inner) {box-shadow:none;padding:0;background:transparent;color:#352d24;font-family:inherit;font-size:16px;line-height:1.7}
-:deep(.el-button--primary) {border-radius:5px;background:var(--cinnabar);border:none;color:white}
-:deep(.el-button--primary:hover) {background:#7d231d}
-:deep(.el-button.is-disabled) {opacity:.58}
 .message {align-items:flex-start;margin:30px 0;overflow-wrap:anywhere}
 .assistant-mark {width:32px;height:32px;flex:none}
 .ai-content {min-width:0;flex:1}
@@ -558,7 +548,7 @@ watch(() => chatMessages.length, () => {
 :deep(.github-markdown-body) {padding:0;line-height:1.85;color:inherit;background:none;font-size:16px}
 .message-actions,.streaming-indicator {margin:10px 0;font-size:13px;color:var(--cinnabar)}
 .copy-button {color:#755736;background:none;border-color:#decbb0}
-.chat-input-area {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;margin:12px auto max(20px,env(safe-area-inset-bottom))}
+.chat-input-area {margin:12px auto max(20px,env(safe-area-inset-bottom))}
 
 .typing-indicator {display:flex;align-items:center;gap:4px;padding-top:12px}
 .typing-indicator > span {width:7px;height:7px;background:#b17a44;border-radius:50%;animation:pulse .8s infinite alternate}
@@ -566,15 +556,13 @@ watch(() => chatMessages.length, () => {
 .typing-indicator > span:nth-child(3) {animation-delay:.36s}
 @keyframes pulse {to {opacity:.3;transform:translateY(-4px)}}
 @media(max-width:520px){
-  .welcome {padding-top:10px}
+  .welcome {padding:8px 0 12px}
+  .welcome,.chat-input-area {width:calc(100% - 26px)}
   .quota,.collection {font-size:12px}
   .quota b,.collection span {display:none}
   .quota button {border:0;border-left:1px solid #c5a16b;border-radius:0;margin-left:5px;padding:0 8px}
   .collection {padding:5px 10px}
   .chat-input-area {margin:6px auto max(10px,env(safe-area-inset-bottom))}
-  .chat-input-area .el-button {padding-inline:10px}
-  .center-search,.chat-input-area {padding:12px}
-  .welcome-button {padding:0 13px}
   .assistant-mark {width:25px;height:25px}
 }
 </style>

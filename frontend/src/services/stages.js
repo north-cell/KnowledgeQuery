@@ -1,4 +1,7 @@
+export const modeNames = {1:'博物馆问答',2:'知识库问答',3:'知识图谱问答',4:'文档问答',5:'智能问知'}
 const stages = {
+  'query.rewritten':'问题改写',
+  'route.decided':'智能路由',
   'run.started':'正在分析问题',
   'decision.finished':'已选择处理方式',
   'context.ready':'已准备对话上下文',
@@ -35,6 +38,8 @@ export function stage(type, payload) {
 export function describe(event) {
   const {type, payload:p} = event
   switch(type) {
+    case 'query.rewritten': return p.changed ? '问题改写 · 已结合上文' : '问题改写 · 沿用原问'
+    case 'route.decided': return '智能路由 · ' + (p.source_mode === 'auto' ? '自动匹配' : '指定来源')
     case 'run.started': return '开始分析问题'
     case 'decision.finished': return {search_docs:'选择检索会话资料', greet:'识别为问候，无需检索',clarify:'需要补充信息，无需检索'}[p.name] || stage(type)
     case 'context.ready': return '准备对话上下文 · ' + p.count + ' 条消息'

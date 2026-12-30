@@ -16,7 +16,7 @@ from core.agent.contracts import ToolContext, AgentError
 from core.rag.documents import DocumentSource, MAX_DOCUMENTS
 from core.databases.knowledge import RunKnowledge
 from services.knowledgebase import knowledge, KnowledgeService, KnowledgeError, redact
-from .events import ACTIVE, TTL, append, public
+from .events import ACTIVE, TTL, append, public, trace_payload
 
 logger = logging.getLogger(__name__)
 
@@ -56,22 +56,32 @@ def history(db, sid):
         item = dict(**summary(run), error_code=run.error_code)
         info[run.user_message_id] = item
         if run.assistant_message_id:
-            info[run.assistant_message_id] = dict(**item, evidence=by_run.get(run.id, []))
+            info[run.assistant_message_id] = dict(**item, usage=run.usage_json, evidence=by_run.get(run.id, []))
     return info
 
 
-async def generate_answer(session_type, messages, model, trace, passages, retriever, kb_id=None):
-    from core.llm import ai_llm
-    generator = {
-        1: ai_llm.get_streaming_response,
-        2: ai_llm.get_kb_streaming_response,
-        3: ai_llm.get_kg_streaming_response,
-    }[session_type]
+def selected_knowledge(session_type, source_mode, kb_id):
+    if session_type == 5:
+        if source_mode == 'personal_kb':
+            if not kb_id or kb_id.strip().lower() in ('', 'public'):
+                raise RunError(422, 'invalid_request')
+            return kb_id
+        if kb_id and kb_id != 'public':
+            raise RunError(422, 'invalid_request')
+        return 'public' if source_mode == 'public_kb' else None
+    if session_type == 2:
+        return kb_id or 'public'
+    if kb_id and session_type != 4:
+        raise RunError(422, 'invalid_request')
+    return kb_id
+
+
+async def generate_answer(session_type, messages, model, trace, passages, retriever, kb_id=None, source_mode=None):
+    from core.llm.router import answer_stream
     await trace('context.ready', count=len(messages))
     parts, buffer = [], ''
     last_emit = None
-    options = dict(passages=passages, retriever=retriever, top_k=3, kb_id=kb_id) if session_type == 2 else {}
-    async for chunk in generator(messages, model=model, trace=trace, **options):
+    async for chunk in answer_stream(session_type, messages, model, trace, passages, retriever, kb_id, source_mode):
         if not chunk:
             continue
         parts.append(chunk)
@@ -131,12 +141,15 @@ class RunService:
             redact(db, doc.id)
             db.delete(doc)
 
-    def create(self, uid, sid, content, key, model, legacy=False, kb_id=None, model_consent=False):
-        digest = hashlib.sha256(json.dumps([content, model] if kb_id is None else [content, model, kb_id, model_consent]).encode()).hexdigest()
+    def create(self, uid, sid, content, key, model, legacy=False, kb_id=None, model_consent=False, source_mode=None):
+        request = [content, model] if kb_id is None else [content, model, kb_id, model_consent]
+        if source_mode:
+            request.append(source_mode)
+        digest = hashlib.sha256(json.dumps(request).encode()).hexdigest()
         with self.db.begin() as db:
             session = db.query(ChatSession).filter(
                 ChatSession.id == sid, ChatSession.user_id == uid,
-                ChatSession.type.in_((1, 2, 3) if legacy else (4,))).with_for_update().first()
+                ChatSession.type.in_((1, 2, 3, 5) if legacy else (4,))).with_for_update().first()
             if not session:
                 raise RunError(404, 'not_found')
             runs = db.query(Run).filter_by(session_id=sid)
@@ -151,9 +164,7 @@ class RunService:
             documents = ()
             passages = None
             messages = []
-            selected_kb = kb_id or ('public' if session_type == 2 else None)
-            if selected_kb and session_type not in (2, 4):
-                raise RunError(422, 'invalid_request')
+            selected_kb = selected_knowledge(session_type, source_mode, kb_id)
             if selected_kb:
                 try:
                     passages = self.knowledge.snapshot(db, uid, selected_kb,
@@ -162,9 +173,10 @@ class RunService:
                 except KnowledgeError as exc:
                     raise RunError(exc.status, exc.code) from None
             if legacy:
+                failed = db.query(Run.user_message_id).filter_by(session_id=sid, status='failed')
                 messages = [{'role': 'user' if msg.is_user else 'assistant', 'content': msg.content}
                             for msg in db.query(ChatMessage).filter_by(session_id=sid)
-                            .order_by(ChatMessage.created_at, ChatMessage.id) if msg.content]
+                            .filter(~ChatMessage.id.in_(failed)).order_by(ChatMessage.created_at, ChatMessage.id) if msg.content]
                 messages.append({'role': 'user', 'content': content})
             elif not selected_kb:
                 if model != 'demo' and not model_consent:
@@ -175,7 +187,7 @@ class RunService:
                     raise RunError(409, 'documents_required')
             session.updated_at = func.now()
             first_turn = len(messages) <= 2 if legacy else not runs.first()
-            if session.title in ('智能导览', '文档问答', '新对话', '新知识库问答', '新知识图谱问答') and first_turn:
+            if session.title in ('智能导览', '文档问答', '新对话', '新知识库问答', '新知识图谱问答', '新智能对话') and first_turn:
                 session.title = content[:30]
             msg = ChatMessage(session_id=sid, content=content, is_user=True)
             db.add(msg)
@@ -188,7 +200,7 @@ class RunService:
                 db.flush()
                 db.add(RunKnowledge(run_id=rid, kb_id=selected_kb))
         task = asyncio.create_task(self.execute(uid, rid, content, model, documents, session_type,
-                                                messages, passages, kb_id=selected_kb))
+                                                messages, passages, kb_id=selected_kb, source_mode=source_mode))
         self.tasks[rid] = task
         task.add_done_callback(lambda _: self.tasks.pop(rid, None))
         return dict(run_id=rid, status='queued')
@@ -227,7 +239,7 @@ class RunService:
         if task:
             task.cancel()
 
-    def finish(self, rid, status, result=None, error=None, text=None):
+    def finish(self, rid, status, result=None, error=None, text=None, usage=None):
         with self.db.begin() as db:
             won = db.execute(update(Run).where(Run.id == rid, Run.status.in_(ACTIVE))
                              .values(status=status, ended_at=datetime.now(timezone.utc).replace(tzinfo=None), error_code=error))
@@ -236,7 +248,7 @@ class RunService:
             run = db.get(Run, rid)
             answer = None
             if status == 'completed' and text is not None:
-                run.usage_json = dict(decision_mode='pipeline')
+                run.usage_json = usage or dict(decision_mode='pipeline')
                 answer = text
             elif status == 'completed':
                 evidence = result['evidence']
@@ -268,32 +280,42 @@ class RunService:
             append(db, run, 'run.' + status, dict(error_code=error) if error else {})
             return True
 
-    async def execute(self, uid, rid, content, model, documents, session_type=4, messages=None, passages=None, kb_id=None):
-        active_tool = None
+    def public_for_run(self, uid, rid):
+        # Auto routing must only pin a library when this run actually needs it.
+        with self.db.begin() as db:
+            passages = self.knowledge.snapshot(db, uid, 'public', lock=True)
+            if not db.query(Run.id).filter_by(id=rid, status='running').with_for_update().first():
+                raise asyncio.CancelledError
+            db.add(RunKnowledge(run_id=rid, kb_id='public'))
+            return passages
+
+    async def execute(self, uid, rid, content, model, documents, session_type=4, messages=None,
+                      passages=None, kb_id=None, source_mode=None):
+        active_tools = set()
+        usage = dict(decision_mode='smart_router' if session_type == 5 else 'pipeline', tool_statuses={})
 
         async def emit(kind, payload):
-            nonlocal active_tool
+            fields = trace_payload(kind, payload, active_tools)
             with self.db.begin() as db:
                 run = db.query(Run).filter_by(id=rid, status='running').with_for_update().first()
                 if not run:
                     raise asyncio.CancelledError
-                keys = ('text',) if kind == 'answer.delta' else ('name','status','hits','error_code','count')
-                if kind == 'tool.finished' and session_type == 2 and payload.get('name') == 'search_docs':
-                    keys += ('documents', 'scope')
-                if kind == 'tool.finished' and session_type == 3:
-                    keys += ('cypher', 'result')
-                append(db, run, kind, {k: payload[k] for k in keys if k in payload})
-            if kind == 'tool.started':
-                active_tool = payload['name']
+                append(db, run, kind, fields)
+            if kind == 'query.rewritten':
+                usage.update(rewritten_query=fields['rewritten'], query_changed=fields['changed'])
+            elif kind == 'route.decided':
+                usage.update(fields)
             elif kind == 'tool.finished':
-                active_tool = None
+                usage['tool_statuses'][fields['name']] = fields['status']
+                if fields['name'] == 'search_docs' and fields.get('scope'):
+                    usage['kb_id'] = kb_id or 'public'
 
         async def trace(kind, **payload):
             await emit(kind, payload)
 
         async def fail(error):
-            if active_tool:
-                await trace('tool.finished', name=active_tool,
+            for name in sorted(active_tools):
+                await trace('tool.finished', name=name,
                             status='timeout' if 'timeout' in error else 'error')
             self.finish(rid, 'failed', error=error)
 
@@ -310,9 +332,11 @@ class RunService:
                 result = await asyncio.wait_for(run_once(content, make_model(model), context, emit), 60)
                 self.finish(rid, 'completed', result)
             else:
+                if session_type == 5 and (source_mode or 'auto') == 'auto':
+                    passages = lambda: self.public_for_run(uid, rid)
                 answer = await generate_answer(session_type, messages, model, trace,
-                                               passages, self.knowledge.search, kb_id=kb_id)
-                self.finish(rid, 'completed', text=answer)
+                                               passages, self.knowledge.search, kb_id=kb_id, source_mode=source_mode)
+                self.finish(rid, 'completed', text=answer, usage=usage)
         except AgentError as exc:
             await fail(exc.code)
         except TimeoutError:

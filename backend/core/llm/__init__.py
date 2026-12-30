@@ -23,7 +23,9 @@ def traced_failure(trace, code):
         raise AgentError(code)
 
 # 添加不同类型问答的专业化提示词
-MUSEUM_QA_SYSTEM_PROMPT = """
+MUSEUM_QA_SYSTEM_PROMPT = """你是《宫阙问知》的文博科普助手。用简洁易懂的中文解释文物、历史知识和工艺原理。
+区分史实与推测，不虚构具体馆藏、编号、尺寸或年代。仅收录国博公共资料与海外三馆图谱，
+不得声称已检索资料。涉及故宫等未收录场馆时明确说明范围，票务、预约与实时开放安排请以馆方官方公告为准。
 """
 
 MUSEUM_KB_SYSTEM_PROMPT = """你是《宫阙问知》的博物馆知识问答助手。

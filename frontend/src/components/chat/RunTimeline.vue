@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { badge } from '../../services/routing'
 import { stage } from '../../services/stages'
 const props = defineProps({ run:Object, mode:{type:Number,default:4} })
 const emit = defineEmits(['open'])
@@ -18,12 +19,16 @@ const label = computed(() => {
 </script>
 <template>
   <div>
-    <span role="status">{{ label }}</span>
+    <span v-if="run.rewrittenQuery" class="rewrite">已结合上文改写检索</span>
+    <span v-if="run.status==='completed' && badge(run)" role="status" class="badge">{{badge(run)}}</span>
+    <span v-else role="status">{{ label }}</span>
     <button v-if="run.run_id" type="button" @click="emit('open',run.run_id,$event)">执行过程</button>
   </div>
 </template>
 <style scoped>
-button {border:0;border-left:1px solid #d7c5aa;background:none;color:var(--cinnabar);font:inherit;padding:0 0 0 12px;margin-left:12px;white-space:nowrap;cursor:pointer}
+button {border:0;border-left:1px solid #d7c5aa;background:none;color:var(--cinnabar);font:inherit;padding:0 0 0 12px;white-space:nowrap;cursor:pointer}
 button:hover {text-decoration:underline;text-underline-offset:3px}
-div {font-size:14px;color:var(--cinnabar);margin-bottom:8px}
+div {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;margin-top:8px;color:var(--cinnabar);margin-bottom:8px}
+.rewrite {color:#82684b;font-size:12px}
+.badge {background:#f8efdd;color:#805733;border-radius:4px;padding:4px 7px}
 </style>

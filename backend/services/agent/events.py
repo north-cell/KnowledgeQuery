@@ -48,3 +48,28 @@ async def stream(service, uid, rid, after, batch):
             batch = service.read(uid, rid, after)
         except LookupError:
             return
+
+
+def trace_payload(kind, payload, active_tools):
+    name = payload.get('name')
+    keys = {
+        'query.rewritten': ('original', 'rewritten', 'changed', 'history_turns'),
+        'route.decided': ('source_mode', 'route', 'sources', 'reason', 'fallback'),
+        'decision.finished': ('name',),
+        'answer.validated': ('hits',),
+        'context.ready': ('count',),
+        'context.retrieved': ('count',),
+        'answer.delta': ('text',),
+        'tool.started': ('name',),
+        'tool.finished': ('name', 'status', 'hits', 'error_code'),
+        'run.failed': ('error_code',),
+    }.get(kind, ())
+    if kind == 'tool.started':
+        active_tools.add(name)
+    elif kind == 'tool.finished':
+        active_tools.discard(name)
+        if name == 'search_docs':
+            keys += ('documents', 'scope')
+        elif name in ('cypher.generate', 'neo4j.query'):
+            keys += ('cypher', 'result')
+    return {key: payload[key] for key in keys if key in payload}

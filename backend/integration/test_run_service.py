@@ -1,4 +1,6 @@
 import asyncio
+import os
+import tempfile
 import unittest
 from uuid import uuid4
 from unittest.mock import patch
@@ -16,6 +18,9 @@ from services.agent import RunService, RunError
 class Runs(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
+        if os.environ.get('TEST_SQLITE') == '1':
+            cls.setup_sqlite()
+            return
         if engine.url.host not in ('localhost','127.0.0.1'):
             raise unittest.SkipTest('Local MySQL only')
         cls.name = 'test_guide_' + uuid4().hex
@@ -40,6 +45,35 @@ class Runs(unittest.IsolatedAsyncioTestCase):
         with cls.db() as db:
             assert db.get(ChatSession, 1).title == '保留'
             assert db.query(User).filter_by(phone_number='13900000001').one().id_number == '123456789012345678'
+
+    @classmethod
+    def setup_sqlite(cls):
+        # Disposable DB for environments where MySQL DDL is prohibited.
+        from sqlalchemy import MetaData, event, DefaultClause
+        from core.databases import Base
+        from core.databases.knowledge import KnowledgeBase
+
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.engine = create_engine(f'sqlite:///{folder.name}/runs.db')
+        cls.addClassCleanup(cls.engine.dispose)
+
+        @event.listens_for(cls.engine, 'connect')
+        def configure(connection, _):
+            connection.execute('PRAGMA foreign_keys=ON')
+            connection.create_collation('utf8mb4_bin', lambda a, b: (a > b) - (a < b))
+
+        metadata = MetaData()
+        for table in Base.metadata.sorted_tables:
+            copy = table.to_metadata(metadata)
+            for column in copy.columns:
+                if column.server_default and 'ON UPDATE' in str(column.server_default.arg):
+                    column.server_default = DefaultClause(text('CURRENT_TIMESTAMP'))
+        metadata.create_all(cls.engine)
+        cls.db = sessionmaker(cls.engine)
+        with cls.db.begin() as db:
+            db.add(User(phone_number='13900000001', password='legacy', name='旧用户'))
+            db.add(KnowledgeBase(id='public', visibility='public', name='国博'))
 
     @classmethod
     def cleanup_db(cls):
@@ -279,6 +313,95 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await client.get('/v1/api/agent/runs/'+rid)).status_code,404)
                     app.dependency_overrides[get_current_user] = lambda: TokenData(user_id=1)
 
+    async def test_smart_private_access_redaction_and_auto_usage(self):
+        from core.llm import ai_llm
+        from core.llm import router
+        from services.agent import history
+
+        kb = KnowledgeService(self.db, mode='lexical', build_dense=False)
+        self.service.knowledge = kb
+        kid = kb.create(1, '私人资料')['id']
+        other = kb.create(2, '不可读取')['id']
+        doc = parse_document('记录.txt', '青松计划预算为123元。'.encode())
+        kb.ingest(1, kid, doc, 30)
+        with self.db.begin() as db:
+            session = ChatSession(type=5, user_id=1, title='新智能对话')
+            db.add(session)
+            db.flush()
+            sid = session.id
+
+        def start(mode, selected=None, consent=False):
+            return self.service.create(1, sid, '青松计划预算', uuid4().hex, 'test', legacy=True,
+                                       source_mode=mode, kb_id=selected, model_consent=consent)['run_id']
+
+        for mode, selected, code in [('auto', kid, 422), ('overseas_kg', kid, 422), ('public_kb', kid, 422),
+                                     ('personal_kb', None, 422), ('personal_kb', 'public', 422),
+                                     ('personal_kb', other, 404), ('personal_kb', kid, 403)]:
+            with self.assertRaises(RunError) as failure:
+                start(mode, selected)
+            self.assertEqual(failure.exception.status, code)
+        with patch.object(kb, 'snapshot', side_effect=KnowledgeError(409, 'index_not_ready')) as snapshot:
+            with self.assertRaises(RunError) as failure:
+                start('personal_kb', kid, True)
+            self.assertEqual(failure.exception.status, 409)
+            self.assertTrue(snapshot.call_args.kwargs['lock'])
+
+        async def answer(*args, **kwargs):
+            yield '预算123元。'
+
+        with patch.object(ai_llm, 'get_streaming_response', answer):
+            rid = start('personal_kb', kid, True)
+            with self.assertRaisesRegex(KnowledgeError, 'knowledge_in_use'):
+                kb.delete(1, kid, doc.id)
+            await self.service.tasks[rid]
+            with self.db() as db:
+                self.assertEqual(db.get(ChatSession, sid).title, '青松计划预算')
+                self.assertIsNotNone(db.get(RunKnowledge, (rid, kid)))
+                self.assertIsNone(db.get(Run, rid).answer_json)
+            kb.delete(1, kid, doc.id)
+            frames, _ = self.service.read(1, rid, 0)
+            payload = next(e['payload'] for e in frames if e['type'] == 'tool.finished')
+            self.assertEqual(payload['documents'][0]['text'], '原文已移除')
+            with patch.object(router, 'decide', return_value=('青松', 'both', '跨馆', False)), \
+                    patch.object(router, 'search_graph', return_value=[dict(name='青松')]), \
+                    patch.object(kb, 'snapshot', wraps=kb.snapshot) as snapshot:
+                rid = start('auto')
+                await self.service.tasks[rid]
+                self.assertEqual(snapshot.call_count, 1)
+                self.assertEqual(snapshot.call_args.args[2], 'public')
+        with self.db() as db:
+            run = db.get(Run, rid)
+            self.assertIsNotNone(db.get(RunKnowledge, (rid, 'public')))
+            self.assertIsNone(db.get(RunKnowledge, (rid, kid)))
+            self.assertIsNone(run.answer_json)
+            usage = history(db, sid)[run.assistant_message_id]['usage']
+            self.assertEqual(usage['decision_mode'], 'smart_router')
+            self.assertEqual(usage['sources'], ['public_kb', 'overseas_kg'])
+            self.assertEqual(usage['kb_id'], 'public')
+            self.assertEqual(usage['rewritten_query'], '青松')
+            self.assertTrue(usage['query_changed'])
+            self.assertFalse(usage['fallback'])
+
+    async def test_parallel_failure_closes_each_active_tool(self):
+        async def fail(*args, **kwargs):
+            trace = args[3]
+            await trace('tool.started', name='search_docs')
+            await trace('tool.started', name='neo4j.query')
+            raise TimeoutError
+
+        with self.db.begin() as db:
+            session = ChatSession(user_id=1, type=5)
+            db.add(session)
+            db.flush()
+            sid = session.id
+        with patch('services.agent.generate_answer', fail):
+            rid = self.service.create(1, sid, '文物', 'parallel', 'test', legacy=True)['run_id']
+            await self.service.tasks[rid]
+        events, _ = self.service.read(1, rid, 0)
+        self.assertEqual({e['payload']['name'] for e in events if e['type'] == 'tool.finished'
+                          and e['payload']['status'] == 'timeout'}, {'search_docs', 'neo4j.query'})
+        self.assertEqual(events[-1]['type'], 'run.failed')
+
     async def test_legacy_cancel_keeps_partial_text(self):
         from core.llm import ai_llm
         with self.db.begin() as db:
@@ -406,9 +529,10 @@ class Runs(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await client.post(path,json={})).status_code,404)
             for path in ('/stream','/messages'):
                 self.assertEqual((await client.post(chat+path,json={'content':'hi'})).status_code,409)
-            for session_type in (4, 5):
+            self.assertEqual((await client.post('/chat/sessions', json={})).json()['data']['type'], 5)
+            for session_type in (4, 6, 0, True, '5'):
                 self.assertEqual((await client.post('/chat/sessions',json={'type':session_type})).status_code,422)
-            for session_type in (1, 2, 3):
+            for session_type in (1, 2, 3, 5):
                 created = (await client.post('/chat/sessions',json={'type':session_type})).json()
                 self.assertEqual(created['data']['type'], session_type)
             with patch.object(service,'db',self.db), patch.object(settings,'AGENT_DEMO',True):

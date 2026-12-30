@@ -1,7 +1,9 @@
 from sqlalchemy.orm import Session
 from core.databases import ChatSession, ChatMessage
 from fastapi import HTTPException, status
-from core.llm import ai_llm
+from core.llm.router import answer_stream
+from services.knowledgebase import knowledge
+from services.agent import selected_knowledge
 from config.config_info import settings
 from typing import List, Optional
 import logging
@@ -11,7 +13,7 @@ import asyncio
 logger = logging.getLogger(__name__)
 
 # 创建聊天会话
-def create_chat_session(db: Session, user_id: int, title: str = "新对话", session_type: int = 1):
+def create_chat_session(db: Session, user_id: int, title: str = "新对话", session_type: int = 5):
     try:
         new_session = ChatSession(
             user_id=user_id,
@@ -133,8 +135,13 @@ def update_chat_session(db: Session, session_id: int, user_id: int, title: str):
             detail=f"更新聊天会话失败: {str(e)}"
         )
 
+def public_snapshot():
+    with knowledge.db() as db:
+        return knowledge.snapshot(db, 0, 'public')
+
+
 # 发送聊天消息并获取AI回复
-async def send_message(db: Session, session_id: int, user_id: int, content: str, kb_id=None, model_consent=False):
+async def send_message(db: Session, session_id: int, user_id: int, content: str, kb_id=None, source_mode=None, passages=None):
     try:
         # 检查会话是否存在且属于当前用户
         session = db.query(ChatSession).filter(
@@ -148,8 +155,9 @@ async def send_message(db: Session, session_id: int, user_id: int, content: str,
                 detail="聊天会话不存在"
             )
         
-        from services.knowledgebase import knowledge
-        passages = knowledge.snapshot(db, user_id, kb_id or 'public', model_consent) if session.type == 2 else None
+        kb_id = selected_knowledge(session.type, source_mode, kb_id)
+        if session.type == 5 and (source_mode or 'auto') == 'auto':
+            passages = public_snapshot
         # 保存用户消息
         user_message = ChatMessage(
             session_id=session_id,
@@ -175,13 +183,9 @@ async def send_message(db: Session, session_id: int, user_id: int, content: str,
         if not messages_for_api:
             messages_for_api.append({"role": "user", "content": content})
             
-        # 获取AI回复
-        if session.type == 2:
-            ai_response = ''.join([part async for part in ai_llm.get_kb_streaming_response(
-                messages_for_api, passages=passages, kb_id=kb_id or 'public')])
-        else:
-            ai_response = await ai_llm.get_response(messages_for_api)
-        
+        ai_response = ''.join([part async for part in answer_stream(
+            session.type, messages_for_api, None, None, passages, knowledge.search, kb_id, source_mode)])
+
         # 保存AI回复
         ai_message = ChatMessage(
             session_id=session_id,
@@ -191,7 +195,7 @@ async def send_message(db: Session, session_id: int, user_id: int, content: str,
         db.add(ai_message)
         
         # 更新会话标题（如果是第一条消息且标题是默认的）
-        if session.title == "新对话" and len(messages_for_api) <= 2:
+        if session.title in ("新对话", "新智能对话") and len(messages_for_api) <= 2:
             # 使用用户的第一条消息的前20个字符作为标题
             new_title = content[:20] + ("..." if len(content) > 20 else "")
             session.title = new_title
@@ -215,7 +219,7 @@ async def send_message(db: Session, session_id: int, user_id: int, content: str,
 
 # 发送聊天消息并获取AI流式回复
 async def send_streaming_message(db: Session, session_id: int, user_id: int, content: str, model: str = None,
-                                 kb_id=None, model_consent=False):
+                                 kb_id=None, source_mode=None, passages=None):
     try:
         # 检查会话是否存在且属于当前用户
         session = db.query(ChatSession).filter(
@@ -229,8 +233,9 @@ async def send_streaming_message(db: Session, session_id: int, user_id: int, con
                 detail="聊天会话不存在"
             )
         
-        from services.knowledgebase import knowledge
-        passages = knowledge.snapshot(db, user_id, kb_id or 'public', model_consent) if session.type == 2 else None
+        kb_id = selected_knowledge(session.type, source_mode, kb_id)
+        if session.type == 5 and (source_mode or 'auto') == 'auto':
+            passages = public_snapshot
         # 保存用户消息
         user_message = ChatMessage(
             session_id=session_id,
@@ -269,25 +274,9 @@ async def send_streaming_message(db: Session, session_id: int, user_id: int, con
         # 收集完整的AI回复
         full_response = ""
         
-        # 使用任务接管响应生成过程
-        response_task = None
-        
-        # 根据会话类型和选择的模型选择不同的处理方式
         try:
-            if session.type == 1:  # 普通问答
-                # 创建一个生成器对象，但不立即开始迭代
-                response_gen = ai_llm.get_streaming_response(messages_for_api, model=model)
-            elif session.type == 2:  # 知识库问答
-                # 创建知识库问答的生成器
-                response_gen = ai_llm.get_kb_streaming_response(
-                    messages_for_api, model=model, passages=passages, kb_id=kb_id or 'public')
-            elif session.type == 3:  # 知识图谱问答
-                # 创建知识图谱问答的生成器
-                response_gen = ai_llm.get_kg_streaming_response(messages_for_api, model=model)
-            else:
-                # 默认使用普通问答
-                response_gen = ai_llm.get_streaming_response(messages_for_api, model=model)
-                
+            response_gen = answer_stream(session.type, messages_for_api, model, None, passages,
+                                         knowledge.search, kb_id, source_mode)
             # 迭代生成器，处理每个响应块
             async for chunk in response_gen:
                 full_response += chunk
@@ -315,7 +304,7 @@ async def send_streaming_message(db: Session, session_id: int, user_id: int, con
             ai_message.content = full_response
             
             # 更新会话标题（如果是第一条消息且标题是默认的）
-            if session.title == "新对话" or session.title == "新知识库问答" or session.title == "新知识图谱问答":
+            if session.title in ("新对话", "新智能对话", "新知识库问答", "新知识图谱问答"):
                 if len(messages_for_api) <= 2:
                     # 使用用户的第一条消息的前20个字符作为标题
                     new_title = content[:20] + ("..." if len(content) > 20 else "")

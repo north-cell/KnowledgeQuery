@@ -126,9 +126,9 @@ onUnmounted(() => narrow.removeEventListener('change', resizeSidebar))
 
 // 计算当前会话类型
 const currentSessionType = computed(() => {
-  if (!currentSessionId.value) return isGuest.value ? 2 : 1
+  if (!currentSessionId.value) return 5
   const currentSession = chatSessions.value.find(s => s.id === currentSessionId.value)
-  return currentSession?.type || 1
+  return currentSession?.type ?? 5
 })
 
 // 切换侧边栏的展开/折叠状态

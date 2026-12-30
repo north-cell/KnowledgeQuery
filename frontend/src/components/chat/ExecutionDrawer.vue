@@ -2,7 +2,8 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { agentApi } from '../../services/api'
 import { accept, frames, trusted } from '../../services/stream'
-import { describe, stage, toolLabel } from '../../services/stages'
+import { badge, recordStep, restoreUsage, sourceLabels } from '../../services/routing'
+import { describe, stage, toolLabel, modeNames } from '../../services/stages'
 import GraphResult from './GraphResult.vue'
 
 const props = defineProps({rid:{type:String,required:true},standalone:Boolean,localRun:Object,localEvents:Array})
@@ -26,7 +27,16 @@ const current = computed(()=>{
 const tools = computed(()=>events.value.filter(e=>e.type==='tool.started'))
 const rows = computed(()=>events.value.filter((e,i,list)=>e.type!=='answer.delta' || list[i-1]?.type!=='answer.delta'))
 const cursor = {run_id:props.rid, seq:0}
-const modeNames = {1:'普通对话',2:'知识库问答',3:'知识图谱问答',4:'文档问答'}
+const summary = computed(()=>{
+  const state = {}
+  restoreUsage(state, run.value.usage)
+  for (const event of events.value) recordStep(state,event)
+  return state
+})
+const rewrite = computed(()=>events.value.find(e=>e.type==='query.rewritten')?.payload ??
+  (run.value.usage?.rewritten_query && {original:run.value.question, changed:run.value.usage.query_changed,
+    rewritten:run.value.usage.rewritten_query}))
+const route = computed(()=>summary.value.routeInfo)
 const clock = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hourCycle:'h23'})
 const time = at => at && Number.isFinite(Date.parse(at)) ? clock.format(new Date(at)) : '—'
 
@@ -124,7 +134,26 @@ async function stop() {
         <small v-if="!expired">工具调用 {{ tools.length }} 次</small>
         <button v-if="run.status && !done" class="action" :disabled="stopping" @click="stop">停止执行</button>
       </div>
-      <p v-if="error" role="alert" class="error">{{ error }} <button v-if="!following" class="action" @click="follow">重新连接</button></p>
+      <section v-if="rewrite" class="decision" :class="{changed:rewrite.changed}">
+        <b>问题改写</b>
+        <template v-if="rewrite.changed">
+          <p>{{rewrite.original}}</p>
+          <p class="rewritten">→ {{rewrite.rewritten}}</p>
+        </template>
+        <small v-else>沿用原问，无需改写</small>
+      </section>
+      <section v-if="route" class="decision">
+        <b>智能路由</b>
+        <small>{{route.source_mode==='auto' ? '自动匹配' : '锁定来源'}} ·
+          {{route.sources.map(key=>sourceLabels[key]).join(' · ') || '文博科普'}}</small>
+        <p>{{route.reason}}</p>
+        <div class="tags">
+          <span v-if="badge(summary)">{{badge(summary)}}</span>
+          <span v-else-if="summary.allEmpty">未命中资料</span>
+          <span v-if="route.fallback">{{route.reason.includes('补检') ? '已触发互备' : '规则降级'}}</span>
+        </div>
+      </section>
+      <p v-if="error"  role="alert" class="error">{{ error }} <button v-if="!following" class="action" @click="follow">重新连接</button></p>
       <p v-if="expired" class="notice">执行记录已超过 24 小时，最终状态仍可查看。</p>
       <p v-else-if="!events.length && following" class="notice">正在读取执行记录…</p>
       <ol v-else class="timeline">
@@ -141,7 +170,7 @@ async function stop() {
                 <a v-for="(url,j) in doc.urls?.filter(trusted)" :key="url" :href="url" target="_blank" rel="noopener noreferrer">来源 {{j+1}} ↗</a>
               </details>
             </div>
-            <details v-if="event.type==='tool.finished' && event.payload.cypher" class="tool-result" open>
+            <details v-if="event.type==='tool.finished' && event.payload.cypher" class="tool-result" :open="run.session_type!==5">
               <summary>Cypher 查询语句</summary>
               <pre>{{event.payload.cypher}}</pre>
             </details>
@@ -159,6 +188,12 @@ async function stop() {
 .execution-drawer {display:flex;flex-direction:column;width:var(--chat-right-width,440px);flex:0 0 var(--chat-right-width,440px);max-width:100%;min-width:0;min-height:0;background:#fffaf0;overflow:hidden;border-left:1px solid #d7bd9a;overflow-wrap:anywhere;color:#372c24}
 header {flex:none;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:20px 24px 12px;background:#fffaf0;border-bottom:1px solid #decaab;color:var(--cinnabar);font:600 19px var(--song)}
 .drawer-scroll {flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:20px 24px 24px}
+.decision {margin:12px 0;padding:11px 13px;background:#fffdf8;border:1px solid #e2cfad;border-radius:6px;font-size:13px;line-height:1.65}
+.decision b {font:600 15px var(--song);color:var(--cinnabar);margin-right:10px}
+.decision p {margin:5px 0 0}
+.rewritten {color:var(--cinnabar);font-weight:600}
+.tags {display:flex;flex-wrap:wrap;gap:6px}
+.tags span {margin-top:7px;background:#f6ebd6;padding:2px 6px;color:#81572f;border-radius:4px;font-size:12px}
 .close {border:0;background:transparent;color:inherit;font-size:24px;cursor:pointer}
 .drawer-scroll .notice {display:block;min-height:0;background:none}
 .mode {font-size:12px;color:#8f6a43;letter-spacing:2px;margin:0 0 8px}

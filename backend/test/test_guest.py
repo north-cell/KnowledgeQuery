@@ -26,6 +26,7 @@ class GuestTests(unittest.IsolatedAsyncioTestCase):
                                                               base_url='http://test'))
         self.headers = {'X-Guest-Id': str(uuid4())}
         self.calls = []
+        self.enterContext(patch.object(ai_llm.async_client, 'with_options', side_effect=TimeoutError))
 
         async def generate(messages, model, trace, **options):
             self.calls.append((messages, model, options))
@@ -59,8 +60,8 @@ class GuestTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.send(mode)).status_code, 422)
         for content in (' ', '问' * 801, 123):
             self.assertEqual((await self.send(content=content)).status_code, 422)
-        for history in ([dict(role='system', content='hi')], [dict(role='user', content='问' * 2001)] * 2):
-            self.assertEqual((await self.send(history=history)).status_code, 422)
+        self.assertEqual((await self.send(history=[dict(role='system', content='hi')])).status_code, 422)
+        self.assertEqual((await self.send(5, source_mode='personal_kb')).status_code, 422)
         self.assertEqual((await self.send(2, kb_id='private')).status_code, 422)
         self.assertEqual((await self.quota())['used'], 0)
 
@@ -70,7 +71,7 @@ class GuestTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers['X-Guest-Remaining'], str(10 - mode))
             frames = [json.loads(s[6:]) for s in response.text.splitlines() if s.startswith('data: ')]
-            self.assertEqual([f['type'] for f in frames], ['run.started', 'context.ready', 'answer.started',
+            self.assertEqual([f['type'] for f in frames], ['run.started', 'context.ready', 'query.rewritten', 'answer.started',
                                                             'answer.delta', 'answer.delta', 'run.completed'])
             self.assertEqual(frames[-2]['payload']['text'], '始回答')
             for seq, frame in enumerate(frames, 1):
@@ -82,7 +83,7 @@ class GuestTests(unittest.IsolatedAsyncioTestCase):
             messages, model, options = self.calls[-1]
             self.assertEqual(model, settings.AIHUBMIX_MODEL)
             self.assertEqual(messages[-1], dict(role='user', content='问题'))
-            self.assertEqual(len(messages), 7 if mode == 1 else 1)
+            self.assertEqual(len(messages), 7)
             if mode == 1:
                 self.assertEqual(messages[0]['content'], '2')
             if mode == 2:
@@ -120,6 +121,24 @@ class GuestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(frames[-1]['payload'], dict(error_code='tool_timeout'))
         self.assertFalse(self.limiter.active)
 
+    async def test_smart_history_and_active_tools(self):
+        async def fail(mode, messages, model, trace, *args, **kwargs):
+            self.assertEqual(mode, 5)
+            self.assertEqual(messages[0]['content'], '人面鱼纹彩陶盆')
+            self.assertEqual(messages[1]['content'], '仰韶文化')
+            await trace('tool.started', name='search_docs')
+            await trace('tool.started', name='cypher.generate')
+            raise RuntimeError
+
+        with patch.object(guest, 'generate_answer', fail):
+            response = await self.send(5, content='它呢', history=[
+                dict(role='user', content='人面鱼纹彩陶盆'),
+                dict(role='assistant', content='仰韶文化\n\n[用户已终止回答]')])
+        frames = [json.loads(s[6:]) for s in response.text.splitlines() if s.startswith('data: ')]
+        self.assertEqual({f['payload']['name'] for f in frames if f['type'] == 'tool.finished'},
+                         {'search_docs', 'cypher.generate'})
+        self.assertEqual(frames[-1]['type'], 'run.failed')
+
     async def test_public_snapshot_and_no_chat_writes(self):
         from sqlalchemy import event
         from core.databases import engine
@@ -148,8 +167,12 @@ class GuestTests(unittest.IsolatedAsyncioTestCase):
         response = await self.send(2)
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()['error']['code'], 'index_not_ready')
+        self.assertEqual((await self.send(5, source_mode='public_kb')).status_code, 409)
         self.assertEqual((await self.quota())['used'], 0)
-        self.assertEqual((await self.send()).status_code, 200)
+        response = await self.send(5, history=[dict(role='user', content='问' * 2001)] * 2)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('general_qa', response.text)
+        self.assertEqual((await self.quota())['used'], 1)
 
     async def test_busy_and_abort_release(self):
         entered = asyncio.Event()

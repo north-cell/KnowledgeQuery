@@ -3,14 +3,13 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from core.databases import get_db
 from core.auth.jwt import get_current_user, TokenData
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from core.databases import ChatSession
 from config.config_info import settings
-from services.agent import history, RunError, service
+from services.agent import history, RunError, service, selected_knowledge
 from services.agent.events import stream as run_stream
-from services.knowledgebase import KnowledgeError
 from uuid import uuid4
-from typing import List, Optional
+from typing import Literal, Optional
 import time  # 添加time模块导入
 import asyncio  # 添加asyncio模块导入
 from services.chat import (
@@ -28,7 +27,14 @@ router = APIRouter()
 # 定义请求/响应模型
 class ChatSessionCreate(BaseModel):
     title: str = "新对话"
-    type: int = Field(default=1, ge=1, le=3, strict=True)
+    type: Literal[1, 2, 3, 5] = 5
+
+    @field_validator('type', mode='before')
+    @classmethod
+    def strict_mode(cls, value):
+        if type(value) is not int:
+            raise ValueError('invalid session type')
+        return value
 
 class ChatSessionUpdate(BaseModel):
     title: str
@@ -38,6 +44,7 @@ class MessageCreate(BaseModel):
     model: Optional[str] = None  # 添加可选的模型参数
     kb_id: str | None = Field(default=None, max_length=32)
     model_consent: bool = False
+    source_mode: Literal['auto', 'public_kb', 'overseas_kg', 'personal_kb'] | None = None
 
 class MessageResponse(BaseModel):
     id: int
@@ -236,15 +243,9 @@ def authorize_knowledge(db, sid, uid, request):
     session = db.query(ChatSession).filter_by(id=sid, user_id=uid).first()
     if not session:
         raise RunError(404, 'not_found')
-    if session.type == 2:
-        try:
-            kb = service.knowledge.access(db, uid, request.kb_id or 'public')
-        except KnowledgeError as exc:
-            raise RunError(exc.status, exc.code) from None
-        if kb.visibility == 'private' and not request.model_consent:
-            raise RunError(403, 'model_consent_required')
-    elif request.kb_id:
-        raise RunError(422, 'invalid_request')
+    kid = selected_knowledge(session.type, request.source_mode, request.kb_id)
+    if kid:
+        return service.knowledge.snapshot(db, uid, kid, request.model_consent, lock=True)
 
 
 # 发送消息并获取AI回复
@@ -256,10 +257,10 @@ async def create_message(
     db: Session = Depends(get_db)
 ):
     reject_archived_session(db, session_id, current_user.user_id)
-    authorize_knowledge(db, session_id, current_user.user_id, request)
+    passages = authorize_knowledge(db, session_id, current_user.user_id, request)
     try:
         result = await send_message(db, session_id, current_user.user_id, request.content,
-                                    kb_id=request.kb_id, model_consent=request.model_consent)
+                                    kb_id=request.kb_id, source_mode=request.source_mode, passages=passages)
         user_message = result["user_message"]
         ai_message = result["ai_message"]
         
@@ -311,13 +312,13 @@ async def create_stream_message(
         uid = current_user.user_id
         run = service.create(uid, session_id, request.content, uuid4().hex,
                              request.model or settings.AIHUBMIX_MODEL, legacy=True,
-                             kb_id=request.kb_id, model_consent=request.model_consent)
+                             kb_id=request.kb_id, model_consent=request.model_consent, source_mode=request.source_mode)
         rid = run['run_id']
         batch = service.read(uid, rid, 0)
         return StreamingResponse(run_stream(service, uid, rid, 0, batch),
                                  media_type='text/event-stream',
                                  headers={'X-Run-ID':rid,'Cache-Control':'no-store','X-Accel-Buffering':'no'})
-    authorize_knowledge(db, session_id, current_user.user_id, request)
+    passages = authorize_knowledge(db, session_id, current_user.user_id, request)
     try:
         # 保存用户消息并获取流式响应
         async def event_generator():
@@ -327,7 +328,7 @@ async def create_stream_message(
             # 传递模型参数，生成流式响应
             async for chunk in send_streaming_message(
                 db, session_id, current_user.user_id, request.content, model=request.model,
-                kb_id=request.kb_id, model_consent=request.model_consent
+                kb_id=request.kb_id, source_mode=request.source_mode, passages=passages
             ):
                 if chunk:
                     yield f"data: {chunk}\n\n"
