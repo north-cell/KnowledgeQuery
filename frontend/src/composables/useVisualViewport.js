@@ -23,7 +23,10 @@ export function useVisualViewport(narrow) {
     if (!focused && !keyboardOpen.value) baseline = window.innerHeight
     keyboardOpen.value = (focused || keyboardOpen.value) &&
       Math.max(window.innerHeight, baseline) - height > 100
-    styles.value = {'--app-height': `${height}px`, '--app-offset-top': `${viewport.offsetTop}px`}
+    styles.value = {
+      '--app-height': `${height}px`,
+      '--app-offset-top': `${Math.max(0, Math.round(viewport.offsetTop))}px`,
+    }
   }
 
   onMounted(() => {

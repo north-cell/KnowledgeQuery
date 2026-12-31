@@ -7,7 +7,7 @@ const path = require('node:path')
 
 const origin = process.env.VOICE_PREVIEW_URL || 'http://127.0.0.1:5173'
 const api = process.env.VOICE_API_URL || 'http://127.0.0.1:9988/v1/api'
-const edge = process.env.EDGE_BIN || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+const edge = process.env.EDGE_BIN ? {executablePath: process.env.EDGE_BIN} : {channel: 'msedge'}
 const output = process.env.VOICE_SCREENSHOTS || path.join(os.tmpdir(), 'knowledgequery-p1-3-screenshots')
 const answer = [
   '### 画面初步观察',
@@ -257,10 +257,14 @@ async function verify(browser, width, height) {
     assert.equal(await page.evaluate(() => voiceTest.active), false)
     await target(button('完成'), 44)
     await target(button('取消'), 44)
+    assert(await mic.isEnabled())
+    assert.equal(await mic.getAttribute('aria-pressed'), 'true')
+    assert.equal(await mic.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(148, 46, 37)')
     await page.getByText('00:01 / 01:00').waitFor()
     await capture('recording')
-    await button('完成').click()
+    await mic.click()
     await page.waitForFunction(() => document.querySelector('.composer textarea').value.includes('请介绍它的釉色。'))
+    assert.equal(await mic.getAttribute('aria-pressed'), 'false')
     assert.equal(await input.inputValue(), '原来的问题\n请介绍它的釉色。')
     assert.equal(runs, 1)
     assert.equal(uploads, 1)
@@ -277,7 +281,7 @@ async function verify(browser, width, height) {
     if (mobile) {
       await input.focus()
       await page.evaluate(() => {
-        Object.assign(visualViewport, {height: innerHeight - 260, offsetTop: 15})
+        Object.assign(visualViewport, {height: innerHeight - 260, offsetTop: 14.6})
         visualViewport.dispatchEvent(new Event('resize'))
         visualViewport.dispatchEvent(new Event('scroll'))
       })
@@ -294,6 +298,12 @@ async function verify(browser, width, height) {
       assert.equal(header.y, 15)
       assert(shell.y + shell.height - composer.y - composer.height <= 5)
       if (width === 375) await capture('keyboard')
+      await page.evaluate(() => {
+        visualViewport.offsetTop = -4.2
+        visualViewport.dispatchEvent(new Event('scroll'))
+      })
+      await page.waitForFunction(() =>
+        document.querySelector('.web-container.keyboard-open')?.getBoundingClientRect().top === 0)
       await page.evaluate(() => {
         Object.assign(visualViewport, {height: innerHeight, offsetTop: 0})
         visualViewport.dispatchEvent(new Event('resize'))
@@ -448,7 +458,7 @@ async function verifyLiveChat(browser) {
 
 async function main() {
   await fs.mkdir(output, {recursive: true})
-  const browser = await chromium.launch({executablePath: edge, headless: true, args: [
+  const browser = await chromium.launch({...edge, headless: true, args: [
     '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
   ]})
   try {

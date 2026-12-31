@@ -128,8 +128,10 @@ function timeLabel(seconds) {
           :aria-pressed="source === key" @click="emit('select',key)">{{label}}</button>
       </div>
       <div class="thumb-tools">
-        <button type="button" class="tool microphone" aria-label="语音输入" title="语音输入"
-          :disabled="loading || voice.phase !== 'idle'" @click="emit('voice-start')">
+        <button type="button" class="tool microphone" aria-label="语音输入"
+          :title="voice.phase === 'recording' ? '完成录音' : '语音输入'"
+          :aria-pressed="voice.phase === 'recording'" :disabled="loading || voice.phase === 'transcribing'"
+          @click="emit(voice.phase === 'recording' ? 'voice-finish' : 'voice-start')">
           <el-icon><Microphone/></el-icon>
         </button>
         <template v-if="smart">
@@ -163,6 +165,7 @@ function timeLabel(seconds) {
 .tool {display:grid;place-items:center;flex:none;width:36px;height:36px;font-size:19px;padding:0;border:1px solid #b38748;border-radius:6px;color:#8f472c}
 .tool:hover {background:#f5ebd4}
 .tool:disabled {opacity:.5}
+.microphone[aria-pressed=true] {background:var(--cinnabar);border-color:var(--cinnabar);color:#fffaf0}
 .photo-menu {margin:auto;width:min(320px,90vw);padding:8px;border:1px solid #c8a060;border-radius:12px;background:#faf6ec}
 .photo-menu::backdrop {background:#2e1c1470}
 .photo-menu button {display:block;width:100%;height:50px;background:transparent;border:none;color:#942e25;font-size:16px}
