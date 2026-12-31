@@ -43,4 +43,5 @@ button:hover {text-decoration:underline;text-underline-offset:3px}
 div {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;margin-top:8px;color:var(--cinnabar);margin-bottom:8px}
 .rewrite {color:#82684b;font-size:12px}
 .badge {background:#f8efdd;color:#805733;border-radius:4px;padding:4px 7px}
+@media(max-width:768px) {button {min-height:36px;padding:6px 12px}}
 </style>

@@ -20,7 +20,7 @@ watch([() => props.request, () => props.items.length], async () => {
   if (!target || !root.value) return
   const card = [...root.value.children].find(el => el.dataset.ref === target)
   if (!card) return
-  card.scrollIntoView({block:'nearest', behavior:'smooth'})
+  card.scrollIntoView({behavior:'smooth', block:'start'})
   active.value = target
   timer = setTimeout(() => { active.value = '' }, 1500)
 }, {immediate:true})
@@ -61,4 +61,7 @@ blockquote {margin:8px 0 12px;border-left:2px solid #bd9353;padding-left:12px;fo
 mark {color:inherit;background:#f7e7ba}
 small {font-size:12px;color:#786143}
 a,button {color:var(--cinnabar);border:0;background:none;font:inherit;padding:3px 0;cursor:pointer}
+@media(max-width:768px) {
+  a,button {display:inline-flex;align-items:center;min-height:44px;padding:6px 10px}
+}
 </style>

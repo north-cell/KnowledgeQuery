@@ -1,5 +1,6 @@
 <template>
-  <div :inert="sidebarCollapsed" class="sidebar" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
+  <div :inert="sidebarCollapsed" class="sidebar" :class="{ 'sidebar-collapsed': sidebarCollapsed }"
+    @touchstart.passive="swipe.start" @touchend.passive="swipe.end" @touchcancel.passive="swipe.cancel">
     <div class="sidebar-header">
       <PalaceMark class="mark" />
       <h1>宫阙问知</h1>
@@ -29,7 +30,9 @@
             <button class="session-title" :title="labels[session.type] + ' · ' + session.title">{{ session.title }}</button>
             <div class="session-actions">
               <el-dropdown trigger="click" @click.stop>
-                <el-icon><MoreFilled /></el-icon>
+                <button type="button" class="session-more" :aria-label="session.title + ' 的更多操作'">
+                  <el-icon><MoreFilled /></el-icon>
+                </button>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item @click.stop="renameSession(session)">
@@ -100,6 +103,7 @@ import { useRouter } from 'vue-router'
 import { isGuest, guestQuota, user, inviteLogin } from '../../stores/auth'
 import { newGuestSession, SESSION_TYPE_TITLES } from '../../stores/guestSessions'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useSingleFingerSwipe } from '../../composables/useSingleFingerSwipe'
 
 import { chatApi } from '../../services/api'
 import PalaceMark from '../PalaceMark.vue'
@@ -129,6 +133,7 @@ const emit = defineEmits([
   'session-created', 
   'session-deleted', 
   'session-renamed',
+  'session-changing',
   'logout'
 ])
 
@@ -139,6 +144,11 @@ const sessionToRename = ref(null)
 const showUserMenu = ref(false)
 
 const router = useRouter()
+const swipe = useSingleFingerSwipe((x, y) => {
+  if (matchMedia('(max-width:768px)').matches && x <= -60 && -x > Math.abs(y)) {
+    emit('update:sidebarCollapsed', true)
+  }
+})
 
 // 切换会话
 const switchSession = (sessionId) => {
@@ -149,6 +159,7 @@ const switchSession = (sessionId) => {
 
 // 创建新会话
 const createNewSession = async (sessionType = 5) => {
+  emit('session-changing')
   try {
     const title = SESSION_TYPE_TITLES[sessionType] || '新对话'
     
@@ -172,6 +183,7 @@ const deleteSession = (sessionId) => {
     cancelButtonText: '取消',
     type: 'warning'
   }).then(async () => {
+    emit('session-changing')
     try {
       if (!isGuest.value) await chatApi.deleteSession(sessionId)
       emit('session-deleted', sessionId)
@@ -253,13 +265,13 @@ const handleLogout = () => {
 }
 .sidebar-collapsed {margin-left:calc(-1 * var(--chat-sidebar-width,254px)); pointer-events:none}
 .sidebar-header,.user-panel,.chat-button,.submenu-item,.user-menu-item,.history-title {display:flex;align-items:center;gap:12px}
-.sidebar-header {padding:30px 3px 36px}
+.sidebar-header {padding:calc(30px + env(safe-area-inset-top)) 3px 36px}
 .mark {width:36px;height:36px;flex:none;border:1px solid #efcf99;border-radius:5px}
 h1 {margin:0;font:600 23px/1.4 var(--song);letter-spacing:3px;white-space:nowrap}
 button {border:0;padding:0;font:inherit;color:inherit;cursor:pointer;background:transparent;text-align:left}
 button:focus-visible,.submenu-item:focus-within {outline:2px solid #f1d9a5;outline-offset:2px}
 .sidebar-toggle,.add {margin-left:auto}
-.sidebar-toggle {display:grid;place-items:center;width:28px;height:32px;color:#edd1ac}
+.sidebar-toggle,.session-more {display:grid;place-items:center;width:44px;height:44px;flex:none;color:#edd1ac}
 .sidebar-content {min-height:0;flex:1;overflow:auto;scrollbar-width:thin;scrollbar-color:#f3deb640 transparent}
 .main-menu {display:grid;gap:5px}
 .chat-button,.submenu-item {border-radius:5px;padding:0 14px;min-height:44px;transition:background .2s ease;font-size:15px}
@@ -277,7 +289,7 @@ button:focus-visible,.submenu-item:focus-within {outline:2px solid #f1d9a5;outli
 .session-title,.username {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
 .session-actions {display:flex;align-items:center}
 .no-sessions {padding:10px 12px;font-size:13px;color:#e2bfa5}
-.sidebar-footer {border-top:1px solid #edce9844;padding:20px 6px}
+.sidebar-footer {border-top:1px solid #edce9844;padding:20px 6px max(20px,env(safe-area-inset-bottom))}
 .visitor {gap:8px;cursor:default}
 .visitor .portrait {flex:none;width:32px;height:32px}
 .visitor .user-status {font-size:11px}
@@ -288,5 +300,9 @@ button:focus-visible,.submenu-item:focus-within {outline:2px solid #f1d9a5;outli
 .user-status {font-size:12px;color:#e2c4a4;margin-top:3px}
 .status-dot {display:inline-block;border-radius:50%;width:6px;height:6px;background:#a8c9a7;margin-right:3px}
 .user-menu {position:absolute;bottom:calc(100% + 12px);padding:15px;background:#fff9ec;color:#782921;box-shadow:0 8px 28px #44171338;width:100%;border-radius:6px;font-size:14px}
-@media(max-width:768px){.sidebar {position:absolute;inset:0 auto 0 0}.sidebar:not(.sidebar-collapsed){box-shadow:0 0 0 100vw #27130955}}
+@media(max-width:768px) {
+  .sidebar {position:absolute;inset:0 auto 0 0;touch-action:pan-y}
+  .sidebar:not(.sidebar-collapsed) {box-shadow:0 0 0 100vw #27130955}
+  .sidebar-header {padding-top:calc(12px + env(safe-area-inset-top));padding-bottom:16px}
+}
 </style>

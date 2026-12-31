@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request
 from fastapi.responses import Response, StreamingResponse
 from services.chat.images import stream_payload, require_vision, prepare_image, read_image, delete_images
+from services.chat.audio import read_audio, require_asr, transcribe
 from sqlalchemy.orm import Session
 from core.databases import get_db
 from core.auth.jwt import get_current_user, TokenData
@@ -24,6 +25,12 @@ from services.chat import (
 )
 
 router = APIRouter()
+
+
+@router.post('/audio/transcribe', dependencies=[Depends(get_current_user)])
+async def transcribe_recording(request: Request):
+    require_asr()
+    return await transcribe(await read_audio(request))
 
 # 定义请求/响应模型
 class ChatSessionCreate(BaseModel):

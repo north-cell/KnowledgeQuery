@@ -1,5 +1,6 @@
 <script setup>
-import {ref,watch,nextTick,onMounted,onUnmounted} from 'vue'
+import {ref,watch,nextTick} from 'vue'
+import {Plus} from '@element-plus/icons-vue'
 import {useAgentRun} from '../../composables/useAgentRun'
 import RunTimeline from './RunTimeline.vue'
 import EvidenceDrawer from './EvidenceDrawer.vue'
@@ -7,20 +8,13 @@ import ExecutionDrawer from './ExecutionDrawer.vue'
 import PaneDivider from './PaneDivider.vue'
 
 const props = defineProps({sid:[Number,String],collapsed:Boolean})
-const emit = defineEmits(['updated'])
+const emit = defineEmits(['updated', 'new-chat'])
 const {messages,active,busy,error,stop,restore} = useAgentRun(props.sid,()=>emit('updated'))
 const selected = ref(null)
 const selectedRun = ref(null)
 const thread = ref()
 const paused = ref(false)
-const height = ref()
 let trigger
-function size() { height.value = window.visualViewport?.height + 'px' }
-onMounted(()=>{
-  size()
-  window.visualViewport?.addEventListener('resize',size)
-})
-onUnmounted(()=>window.visualViewport?.removeEventListener('resize',size))
 function show(item,answer,event) {
   trigger = event.currentTarget
   selectedRun.value = null
@@ -48,9 +42,14 @@ function source(m,part) { return m.evidence?.find(e=>'['+e.ref+']' === part) }
 function first(m) {return source(m,m.content.match(/\[E\d+\]/)?.[0])}
 </script>
 <template>
-  <section class="guide" :style="{height}">
+  <section class="guide">
     <main>
-      <header class="mode-title" :class="{collapsed}">历史文档会话</header>
+      <header class="mode-title" :class="{collapsed}">
+        历史文档会话
+        <button v-if="messages.length" class="new-chat" aria-label="新建对话" @click="emit('new-chat')">
+          <el-icon><Plus/></el-icon>
+        </button>
+      </header>
       <div class="thread" ref="thread" @scroll="scroll">
         <div class="page" :class="{empty:!messages.length}">
           <p v-if="!messages.length && !busy">暂无历史消息。</p>
@@ -94,4 +93,8 @@ button:hover {background:#f3e6d3}
 .empty {padding-top:clamp(24px,7vh,80px)}
 article p {margin:0}
 .archive-note {font-size:14px;color:#786651;margin:7px 0 0}
+.new-chat {display:none}
+@media(max-width:768px) {
+  .new-chat {display:grid;place-items:center;margin-left:auto;width:44px;height:44px;padding:0;font-size:20px;background:#fffaf0}
+}
 </style>

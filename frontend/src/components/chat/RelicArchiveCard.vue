@@ -131,7 +131,7 @@ button:hover,a:hover {text-decoration:underline;text-underline-offset:3px}
 .placeholder {height:100%;display:grid;place-content:center;justify-items:center;gap:3px;color:#805e3b;font-size:12px;
   background:repeating-linear-gradient(45deg,#c69f6010 0 1px,transparent 1px 6px)}
 svg {width:70px;color:#aa8353}
-h3 {font:600 20px/1.45 var(--song);color:#492d20;margin:0;padding-right:24px}
+h3 {font:600 20px/1.45 var(--song);color:#492d20;margin:0;padding-right:36px}
 .subtitle,footer {color:#806744;font-size:12px}
 .venue {display:inline-block;padding:2px 8px;border-radius:4px;background:#e5efe7;color:#355e4a;margin-top:7px}
 .tags,.questions,.related,footer {display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center}
@@ -144,5 +144,9 @@ footer {justify-content:space-between;border-top:1px solid #eadcc5;padding-top:9
 @container (min-width:520px) {
   .catalogue:not(.museum) {grid-template-columns:136px minmax(0,1fr)}
   .archive-frame {height:136px}
+}
+@media(max-width:768px) {
+  .archive-frame {height:128px}
+  .questions button,.related button {min-height:36px}
 }
 </style>

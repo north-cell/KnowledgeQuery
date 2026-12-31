@@ -1,6 +1,6 @@
 import { lightweight } from './guestSummary'
 import { reactive } from 'vue'
-import { readStorage, saveStorage } from './auth'
+import { newLocalId, readStorage, saveStorage } from './auth'
 
 export const SESSION_TYPE_TITLES = {1:'新对话', 2:'新知识库问答', 3:'新知识图谱问答', 5:'新智能对话'}
 export const questionTitle = content => Array.from(content).slice(0, 22).join('')
@@ -22,7 +22,7 @@ function restore() {
 export const guestSessions = reactive(restore())
 
 export function newGuestSession(title, type) {
-  return {id:crypto.randomUUID(), title, type, messages:[]}
+  return {id:newLocalId(), title, type, messages:[]}
 }
 
 export function persistGuestSessions() {

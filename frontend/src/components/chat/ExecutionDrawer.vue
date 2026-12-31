@@ -7,6 +7,7 @@ import { badge, recordStep, restoreUsage, sourceLabels } from '../../services/ro
 import { describe, stage, toolLabel, modeNames } from '../../services/stages'
 import EvidenceList from './EvidenceList.vue'
 import GraphResult from './GraphResult.vue'
+import { useSingleFingerSwipe } from '../../composables/useSingleFingerSwipe'
 
 const props = defineProps({rid:{type:String,required:true},standalone:Boolean,localRun:Object,localEvents:Array,
   message:Object, request:Object, guest:Boolean, askingDisabled:Boolean})
@@ -19,6 +20,8 @@ const run = computed(() => props.localRun ?? remoteRun.value)
 const events = computed(() => props.localEvents ?? remoteEvents.value)
 const tab = ref(props.request?.initialTab || 'trace')
 const focusNode = ref('')
+const touchLocked = ref(cache.mobile.value)
+watch(cache.mobile, mobile => { touchLocked.value = mobile })
 const lightweight = computed(() => props.guest && !props.localEvents)
 const evidence = computed(() => run.value.evidence?.length ? run.value.evidence :
   props.message?.evidence ?? props.message?.evidenceSummary ??
@@ -41,6 +44,7 @@ function syncTab(name) {
   else if (cache.drawerGraphRunId.value === props.rid) cache.drawerGraphRunId.value = null
 }
 watch(tab, name => {
+  if (name === 'graph') touchLocked.value = cache.mobile.value
   syncTab(name)
   if (props.guest) return
   if (name === 'trace' && !expired.value && !events.value.length) follow()
@@ -79,10 +83,13 @@ const clock = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',s
 const time = at => at && Number.isFinite(Date.parse(at)) ? clock.format(new Date(at)) : '—'
 
 function close() { emit('close',run.value.session_id) }
+const swipe = useSingleFingerSwipe((x, y) => {
+  if (!props.standalone && matchMedia('(max-width:1000px)').matches && y >= 80 && y > Math.abs(x)) close()
+})
 function escape(event) { if (event.key === 'Escape' && !document.querySelector('dialog[open]')) close() }
 syncTab(tab.value)
 onMounted(()=>{
-  closeButton.value?.focus()
+  closeButton.value?.focus({preventScroll:true})
   window.addEventListener('keydown',escape)
   if (!props.guest && !(tab.value==='graph' && graph.value)) follow()
 })
@@ -170,7 +177,8 @@ async function stop() {
 
 <template>
   <aside class="execution-drawer" :class="{standalone}" aria-label="执行过程">
-    <header>
+    <header @touchstart.passive="swipe.start" @touchend.passive="swipe.end" @touchcancel.passive="swipe.cancel">
+      <div class="drawer-handle" aria-hidden="true"></div>
       <nav aria-label="回答详情">
         <button v-if="run.session_type!==4" :aria-pressed="tab==='evidence'" @click="selectTab('evidence')">溯源依据</button>
         <button v-if="hasGraph" :aria-pressed="tab==='graph'" @click="selectTab('graph')">关联图谱</button>
@@ -190,7 +198,12 @@ async function stop() {
         <template v-if="graph">
           <p v-if="graph.result.truncated" class="archive">已精简展示，原始结果共 {{graph.result.node_count}} 个节点、{{graph.result.relationship_count}} 条关系、{{graph.result.row_count}} 条记录。</p>
           <GraphResult v-if="cache.fullscreenRunId.value!==rid" :result="graph.result" :focus-node="focusNode"
-            :asking-disabled="askingDisabled" :readonly="standalone" @ask="(q,opts)=>emit('ask',q,opts)" />
+            :asking-disabled="askingDisabled" :readonly="standalone" :interaction-locked="touchLocked"
+            @ask="(q,opts)=>emit('ask',q,opts)">
+            <template #actions>
+              <button v-if="cache.mobile.value" @click="touchLocked=!touchLocked">{{touchLocked ? '解锁拖拽' : '锁定滚动'}}</button>
+            </template>
+          </GraphResult>
           <details v-if="graph.cypher" class="tool-result">
             <summary>Cypher 查询语句</summary><pre>{{graph.cypher}}</pre>
           </details>
@@ -268,20 +281,21 @@ async function stop() {
 
 <style scoped>
 .execution-drawer {display:flex;flex-direction:column;width:var(--chat-right-width,440px);flex:0 0 var(--chat-right-width,440px);max-width:100%;min-width:0;min-height:0;background:#fffaf0;overflow:hidden;border-left:1px solid #d7bd9a;overflow-wrap:anywhere;color:#372c24}
-header {flex:none;display:flex;justify-content:space-between;align-items:center;gap:6px;padding:10px 14px;background:#fffaf0;border-bottom:1px solid #decaab;color:var(--cinnabar);font:600 19px var(--song)}
+header {position:relative;flex:none;display:flex;justify-content:space-between;align-items:center;gap:6px;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;background:#fffaf0;border-bottom:1px solid #decaab;color:var(--cinnabar);font:600 19px var(--song)}
+.drawer-handle {display:none}
 nav {display:flex;flex:1;gap:4px}
 nav button {border:0;background:none;padding:10px 3px;flex:1;color:#786143;font:600 clamp(13px,3.8vw,16px) var(--song);cursor:pointer;border-radius:6px}
 nav button[aria-pressed=true] {background:#f3e5cc;color:var(--cinnabar);box-shadow:inset 0 -2px #bb8b4c}
 .archive {padding:10px 12px;color:#79552f;background:#f6ebd6;border-radius:6px;font-size:13px;line-height:1.7;margin:0 0 14px}
 .archive a {color:var(--cinnabar)}
-.drawer-scroll {flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:20px 24px 24px}
+.drawer-scroll {flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:20px 24px max(24px,env(safe-area-inset-bottom))}
 .decision {margin:12px 0;padding:11px 13px;background:#fffdf8;border:1px solid #e2cfad;border-radius:6px;font-size:13px;line-height:1.65}
 .decision b {font:600 15px var(--song);color:var(--cinnabar);margin-right:10px}
 .decision p {margin:5px 0 0}
 .rewritten {color:var(--cinnabar);font-weight:600}
 .tags {display:flex;flex-wrap:wrap;gap:6px}
 .tags span {margin-top:7px;background:#f6ebd6;padding:2px 6px;color:#81572f;border-radius:4px;font-size:12px}
-.close {border:0;background:transparent;color:inherit;font-size:24px;cursor:pointer}
+.close {display:grid;place-items:center;width:44px;height:44px;flex:none;padding:0;border:0;background:transparent;color:inherit;font-size:24px;cursor:pointer}
 .drawer-scroll .notice {display:block;min-height:0;background:none}
 .mode {font-size:12px;color:#8f6a43;letter-spacing:2px;margin:0 0 8px}
 h2 {font:600 20px/1.5 var(--song);margin:0 0 16px}
@@ -312,10 +326,13 @@ footer {margin-top:20px}
 article {white-space:pre-wrap;line-height:1.8}
 .standalone {width:min(780px,100%);max-width:780px;height:100dvh;margin:auto;border-left:0}
 @media(max-width:1000px){
-  .execution-drawer:not(.standalone) {position:fixed;inset:auto 0 0;width:100%;height:78vh;max-height:78dvh;border-radius:20px 20px 0 0;box-shadow:0 -8px 40px #16201f26;z-index:1100}
+  .execution-drawer:not(.standalone) {position:fixed;inset:auto 0 0;width:100%;height:78dvh;max-height:78dvh;border-radius:20px 20px 0 0;box-shadow:0 -8px 40px #16201f26;z-index:1100}
+  .execution-drawer:not(.standalone) header {padding-top:17px;touch-action:pan-x}
+  .execution-drawer:not(.standalone) .drawer-handle {display:block;position:absolute;top:8px;left:50%;translate:-50% 0;width:38px;height:4px;border-radius:4px;background:#b38748}
 }
+@media(max-width:768px) {.execution-drawer .drawer-scroll {--graph-height:250px}}
 @media(max-width:520px){
-  .drawer-scroll {padding:14px 16px}
+  .drawer-scroll {padding:14px 16px max(24px,env(safe-area-inset-bottom))}
   .timeline li {grid-template-columns:1fr}
   .timeline-time {margin-left:15px}
   .timeline-detail {min-width:0}

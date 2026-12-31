@@ -18,8 +18,8 @@ const relics = computed(() => nodes.value.filter(node => isKind(node,'CulturalRe
 const host = ref(null)
 const panel = ref(null)
 const embedded = computed(() => props.mode === 'embedded')
-const locked = computed(() => embedded.value && props.interactionLocked)
-const touchZoom = computed(() => !embedded.value || (!locked.value && graphCache.mobile.value))
+const locked = computed(() => props.mode !== 'fullscreen' && props.interactionLocked)
+const touchZoom = computed(() => !locked.value && (!embedded.value || graphCache.mobile.value))
 let graph, observer
 let autoFit = true
 let nodesMoved = false
@@ -247,10 +247,10 @@ defineExpose({selectNode})
   <section v-if="nodes.length" class="graph-result" :class="mode">
     <div class="workspace">
       <div class="graph-toolbar" aria-label="图谱操作">
-        <button aria-label="缩小图谱" @click="zoomBy(0.8)">−</button>
-        <button aria-label="放大图谱" @click="zoomBy(1.25)">+</button>
-        <button @click="fitView">适应画布</button>
-        <button @click="resetLayout">重新布局</button>
+        <button class="zoom" aria-label="缩小图谱" @click="zoomBy(0.8)">−</button>
+        <button class="zoom" aria-label="放大图谱" @click="zoomBy(1.25)">+</button>
+        <button @click="fitView">{{embedded && graphCache.mobile.value ? '适应' : '适应画布'}}</button>
+        <button class="relayout" @click="resetLayout">重新布局</button>
         <slot name="actions"/>
       </div>
       <div class="surface" @wheel.capture="wheel">
@@ -262,7 +262,7 @@ defineExpose({selectNode})
           <span v-for="item in legend" :key="item.name"><i :style="{background:item.fill,borderColor:item.border}"></i>{{item.name}}</span>
           <span v-if="hasPictures"><i class="ring"></i>含影像</span>
         </div>
-        <span v-if="embedded && graphCache.mobile.value">{{locked ? '轻点查看档案' : '双指缩放'}}</span>
+        <span v-if="graphCache.mobile.value && mode!=='fullscreen'">{{locked ? '轻点查看档案' : '双指缩放'}}</span>
         <span v-else>{{embedded ? '点选查看档案 · Ctrl / ⌘ + 滚轮缩放' : '点选查看档案 · 拖动平移'}}</span>
       </div>
     </div>
@@ -299,7 +299,7 @@ defineExpose({selectNode})
 .legend i {width:10px;height:10px;border:1px solid;border-radius:50%}
 .legend .ring {border:3px double #b38748}
 .panel {position:relative;margin-top:12px;background:#fffdf7;padding:14px;border:1px solid #e6d7bf;border-radius:7px}
-.dismiss {position:absolute;z-index:1;right:4px;top:4px;border:1px solid #e6d7bf;background:#fffaf0ed;color:#942e25;cursor:pointer;width:28px;height:28px;border-radius:50%;font-size:18px}
+.dismiss {position:absolute;z-index:1;right:4px;top:4px;border:1px solid #e6d7bf;background:#fffaf0ed;color:#942e25;cursor:pointer;width:44px;height:44px;border-radius:50%;font-size:20px}
 .fullscreen {flex:1;display:grid;grid-template-columns:minmax(0,1fr) max(32%,340px)}
 .fullscreen .workspace {display:flex;flex-direction:column;padding:14px}
 .fullscreen .surface {flex:1;min-height:0}
@@ -308,10 +308,12 @@ h3 {font:600 17px var(--song);color:#6a452c;margin:16px 0 9px}
 .list-item {display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid #ecdcc4;padding:10px 5px;color:#694932;cursor:pointer;overflow-wrap:anywhere}
 @media(max-width:768px) {
   .embedded .surface {height:280px}
-  .fullscreen {grid-template-columns:minmax(0,1fr);grid-template-rows:54% 46%}
+  .embedded .graph-toolbar {flex-wrap:nowrap}
+  .embedded .graph-toolbar .zoom,.embedded .graph-toolbar .relayout {display:none}
+  .fullscreen {grid-template-columns:minmax(0,1fr);grid-template-rows:45% 55%}
   .fullscreen .workspace {padding:8px}
   .fullscreen .panel {border-radius:16px 16px 0 0;padding-bottom:max(18px,env(safe-area-inset-bottom))}
-  .graph-toolbar button,.graph-toolbar :slotted(button) {padding:6px;min-height:34px}
+  .graph-toolbar button,.graph-toolbar :slotted(button) {padding:6px 8px;min-height:44px;min-width:44px;white-space:nowrap}
   .panel {padding:10px}
 }
 </style>

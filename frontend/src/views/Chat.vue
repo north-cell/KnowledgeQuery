@@ -1,5 +1,6 @@
 <template>
-  <div class="web-container" :class="{'is-resizing':resizing}" :style="paneStyles">
+  <div class="web-container" :class="{'is-resizing':resizing, 'keyboard-open':keyboardOpen}"
+    :style="[paneStyles, viewportStyles]">
     <!-- 侧边栏组件 -->
     <ChatSidebar 
       :key="isGuest"
@@ -12,6 +13,7 @@
       @session-created="handleSessionCreated"
       @session-deleted="handleSessionDeleted"
       @session-renamed="handleSessionRenamed"
+      @session-changing="chatMainRef?.stopVoice()"
       @logout="handleLogout"
     />
     <PaneDivider v-if="!sidebarCollapsed" side="left" />
@@ -31,6 +33,7 @@
       :sidebarCollapsed="sidebarCollapsed"
       :sessionType="currentSessionType"
       @session-created="handleSessionCreated"
+      @new-chat="newChat"
       @messages-updated="handleMessagesUpdated"
       @refresh-quota="refreshQuota"
     />
@@ -47,6 +50,7 @@ import { guestSessions, persistGuestSessions } from '../stores/guestSessions'
 import ChatSidebar from '../components/chat/ChatSidebar.vue'
 import ChatMain from '../components/chat/ChatMain.vue'
 import PaneDivider from '../components/chat/PaneDivider.vue'
+import { useVisualViewport } from '../composables/useVisualViewport'
 // 导入 Expand 图标
 import { Expand } from '@element-plus/icons-vue'
 
@@ -56,6 +60,7 @@ const currentSessionId = ref(null)
 const cloudSessions = ref([])
 const chatSessions = computed(() => isGuest.value ? guestSessions : cloudSessions.value)
 const narrow = matchMedia('(max-width: 768px)')
+const {styles:viewportStyles, keyboardOpen} = useVisualViewport(narrow)
 const sidebarCollapsed = ref(narrow.matches)
 const viewportWidth = ref(window.innerWidth)
 const rightPaneCount = ref(0)
@@ -196,6 +201,12 @@ const handleSessionDeleted = (sessionId) => {
   }
 }
 
+function newChat() {
+  currentSessionId.value = null
+  sidebarCollapsed.value = true
+  chatMainRef.value.loadMessages([])
+}
+
 // 处理会话重命名
 const handleSessionRenamed = ({ id, title }) => {
   const session = chatSessions.value.find(s => s.id === id)
@@ -236,13 +247,13 @@ const handleLogout = () => {
 }
 
 async function refreshQuota() {
-  if (!isGuest.value) return
+  const account = token.value
   const previous = guestQuota.value
   try {
     const {data} = await guestApi.quota()
-    if (previous === guestQuota.value) updateQuota(data)
+    if (account === token.value && previous === guestQuota.value) updateQuota(data)
   } catch {
-    ElMessage.warning('暂时无法读取今日体验次数')
+    if (isGuest.value) ElMessage.warning('暂时无法读取今日体验次数')
   }
 }
 
@@ -258,16 +269,14 @@ watch(isGuest, () => {
   currentSessionId.value = null
   cloudSessions.value = []
   sidebarCollapsed.value = narrow.matches
-  if (isGuest.value) refreshQuota()
-  else loadChatSessions()
+  refreshQuota()
+  if (!isGuest.value) loadChatSessions()
 })
 
 onMounted(async () => {
   window.addEventListener('focus', refreshQuota)
   if (isGuest.value) return refreshQuota()
-  guestApi.quota().then(({data}) => {
-    if (!isGuest.value) guestQuota.value.vision_enabled = data.vision_enabled
-  }).catch(() => {}) // The upload endpoint also checks availability.
+  refreshQuota()
   await loadChatSessions()
   if (isGuest.value) return
   // 加载最近的聊天会话
@@ -282,7 +291,7 @@ onUnmounted(() => window.removeEventListener('focus', refreshQuota))
 </script>
 
 <style scoped>
-.web-container {display:flex;inset:0;position:fixed;height:100dvh;overflow:hidden;color:#3c2d25;background:radial-gradient(ellipse at 45% 30%,#fffcf5,#faf5eb 65%,#f6eee1);--el-color-primary:var(--cinnabar)}
+.web-container {display:flex;inset:var(--app-offset-top,0px) 0 auto;position:fixed;height:var(--app-height,100dvh);overflow:hidden;color:#3c2d25;background:radial-gradient(ellipse at 45% 30%,#fffcf5,#faf5eb 65%,#f6eee1);--el-color-primary:var(--cinnabar)}
 .web-container :deep(*) {box-sizing:border-box}
 .web-container.is-resizing,.web-container.is-resizing :deep(*) {cursor:col-resize!important;user-select:none!important}
 .web-container :deep(.mode-title) {display:flex;align-items:center;flex:none;height:72px;margin:0;padding:0 32px;font:600 20px/1.5 var(--song);letter-spacing:2px;border-bottom:1px solid #ddcaae}
@@ -291,5 +300,12 @@ onUnmounted(() => window.removeEventListener('focus', refreshQuota))
 .restore-sidebar-btn {position:fixed;top:17px;left:18px;display:grid;place-items:center;width:38px;height:38px;border:1px solid #d6bd97;border-radius:5px;cursor:pointer;color:var(--cinnabar);background:#fffaf0;z-index:9}
 .restore-sidebar-btn:hover {background:#f3e6d3}
 .veil {display:none}
-@media(max-width:768px){.veil {display:block;position:fixed;inset:0;border:0;background:transparent;z-index:999}.web-container :deep(.mode-title) {font-size:18px;padding-right:8px}}
+@media(max-width:768px) {
+  .veil {display:block;position:fixed;inset:0;border:0;background:transparent;z-index:999}
+  .web-container :deep(.mode-title) {height:calc(54px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 10px 0;font-size:17px;letter-spacing:0}
+  .web-container :deep(.mode-title.collapsed) {padding-left:62px}
+  .restore-sidebar-btn {position:absolute;top:calc(5px + env(safe-area-inset-top));left:10px;width:44px;height:44px}
+  .keyboard-open :deep(.chat-input-area) {margin-bottom:4px}
+  .keyboard-open :deep(.welcome) {padding-bottom:8px}
+}
 </style>

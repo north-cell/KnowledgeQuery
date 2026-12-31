@@ -1,13 +1,17 @@
 <template>
   <GuideChat v-if="sessionType === 4" :key="currentSessionId" :sid="currentSessionId" :collapsed="sidebarCollapsed"
-    @updated="emit('messages-updated')" />
+    @updated="emit('messages-updated')" @new-chat="emit('new-chat')" />
   <div v-else class="main-content" :class="{ 'content-expanded': sidebarCollapsed, 'with-drawer':selectedRun }">
     <PhotoLightbox ref="lightbox"/>
     <header class="mode-title" :class="{collapsed:sidebarCollapsed}">
-      {{ modeNames[sessionType] }}
-      <div v-if="isGuest" class="quota">
-        <b>游客试玩 · </b>剩 {{ guestQuota.remaining ?? '…' }}<b>/{{guestQuota.limit}}</b> 次
-        <button @click="router.push('/login')">登录</button>
+      <strong class="mode-name">{{ modeNames[sessionType] }}</strong>
+      <div class="mode-actions">
+        <div v-if="isGuest" class="quota">
+          <b>游客试玩 · </b>剩 {{ guestQuota.remaining ?? '…' }}<b>/{{guestQuota.limit}}</b> 次
+          <button @click="router.push('/login')">登录</button>
+        </div>
+        <button v-if="chatMessages.length" type="button" class="new-chat" title="新建对话"
+          aria-label="新建对话" @click="emit('new-chat')"><el-icon><Plus/></el-icon></button>
       </div>
     </header>
     <div v-if="sessionType===2 && isGuest" class="collection">
@@ -25,6 +29,7 @@
           <ChatComposer welcome ref="inputRef" :key="currentSessionId" v-model:photo="draftPhoto" :retry="retryPhoto" @preview="lightbox.show($event)"
           v-model="userInput" v-model:library="personalId" v-model:consent="kbConsent"
           :smart="sessionType===5" :loading="loading" :source="sourceMode" :bases="bases" :fetching="fetching"
+          :voice="voiceState" @voice-start="startVoice" @voice-finish="voiceInput.finish" @voice-cancel="voiceInput.cancel"
           @select="selectSource" @send="sendMessage" @stop="stopGenerating" />
         </GalleryOpening>
       </div>
@@ -57,7 +62,16 @@
                   <button v-for="question in recommendations(message,sessionType)" :key="question"
                     :disabled="loading" @click="fillRecommendation(question)">{{question}}</button>
                 </div>
-                <div v-if="message.content && !pendingStatus(message.status)" class="message-actions">
+                <div v-if="message.content && !pendingStatus(message.status) &&
+                  !(loading && index === chatMessages.length - 1)" class="message-actions">
+                  <button v-if="canSpeak(message)" type="button" @click="toggleSpeech(message, index)">
+                    <el-icon><Headset/></el-icon>{{ speech.message === index
+                      ? (speech.status === 'paused' ? '继续' : '暂停') : '听讲解' }}
+                  </button>
+                  <template v-if="speech.message === index">
+                    <button type="button" @click="speechPlayer.stop()">停止</button>
+                    <button type="button" :aria-label="`播放倍速 ${rateLabel}，点击切换`" @click="cycleRate">{{rateLabel}}</button>
+                  </template>
                   <el-button 
                     class="copy-button" 
                     type="info" 
@@ -93,6 +107,7 @@
       <ChatComposer ref="inputRef" :key="currentSessionId" v-model:photo="draftPhoto" :retry="retryPhoto" @preview="lightbox.show($event)"
           v-model="userInput" v-model:library="personalId" v-model:consent="kbConsent"
           :smart="sessionType===5" :loading="loading" :source="sourceMode" :bases="bases" :fetching="fetching"
+          :voice="voiceState" @voice-start="startVoice" @voice-finish="voiceInput.finish" @voice-cancel="voiceInput.cancel"
           @select="selectSource" @send="sendMessage" @stop="stopGenerating" />
     </div>
   </div>
@@ -119,13 +134,16 @@ import RunTimeline from './RunTimeline.vue'
 import ExecutionDrawer from './ExecutionDrawer.vue'
 import PaneDivider from './PaneDivider.vue'
 import { legacy, frames, accept } from '../../services/stream'
-import { ref, reactive, nextTick, watch, onUnmounted } from 'vue'
+import { computed, ref, reactive, nextTick, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { chatApi, agentApi, guestApi, knowledgeApi } from '../../services/api'
-import { isGuest, guestQuota, updateQuota, inviteLogin } from '../../stores/auth'
+import { isGuest, guestQuota, updateQuota, updateAsrQuota, inviteLogin } from '../../stores/auth'
 import { newGuestSession, nameGuestSession, questionTitle, saveGuestMessages, recentHistory } from '../../stores/guestSessions'
-import { Document } from '@element-plus/icons-vue'
+import { Document, Headset, Plus } from '@element-plus/icons-vue'
+import { cleanTextForSpeech } from '../../utils/speechText'
+import { speechPlayer, speechRates } from '../../services/speechPlayer'
+import { createVoiceInput } from '../../services/voiceInput'
 
 import MarkdownAnswer from './MarkdownAnswer.vue'
 import InlineGraphCard from './InlineGraphCard.vue'
@@ -146,7 +164,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['session-created', 'messages-updated', 'refresh-quota'])
+const emit = defineEmits(['session-created', 'messages-updated', 'refresh-quota', 'new-chat'])
 
 const router = useRouter()
 const sourceMode = ref('auto')
@@ -178,6 +196,63 @@ const kbId = ref('public')
 const kbConsent = ref(false)
 const kbReady = ref(isGuest.value)
 const userInput = ref('')
+const speech = speechPlayer.state
+const rateLabel = computed(() => (speech.rate === 1 ? '1.0' : speech.rate) + 'x')
+const voiceState = ref({phase: 'idle', preview: '', seconds: 0})
+const voiceInput = createVoiceInput({
+  onState: state => { voiceState.value = state },
+  onText: text => {
+    const draft = userInput.value
+    userInput.value = draft + (draft && !/\s$/.test(draft) ? '\n' : '') + text
+  },
+  onError: reason => ElMessage.warning(reason),
+  beforeStart: speechPlayer.stop,
+  async transcribe(blob, filename, signal) {
+    const guest = isGuest.value
+    try {
+      const result = await (guest ? guestApi : chatApi).transcribeAudio(blob, filename, signal)
+      if (guest && !signal.aborted) updateAsrQuota(result)
+      return result.text
+    } catch (error) {
+      if (!signal.aborted) {
+        if (guest && error.asrQuota) updateAsrQuota(error.asrQuota)
+        if (error.response?.data?.error?.code === 'asr_unconfigured') updateAsrQuota({asr_enabled:false})
+      }
+      throw error
+    }
+  },
+})
+function startVoice() {
+  if (!loading.value && props.sessionType !== 4) voiceInput.start(guestQuota.value.asr_enabled)
+}
+function stopVoice() {
+  speechPlayer.stop()
+  voiceInput.cancel()
+}
+function onVisibility() {
+  if (document.hidden) stopVoice()
+}
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('pagehide', stopVoice)
+  window.addEventListener('beforeunload', stopVoice)
+})
+function canSpeak(message) {
+  return Boolean(cleanTextForSpeech(message.content))
+}
+function toggleSpeech(message, index) {
+  if (speech.message === index) {
+    if (speech.status === 'paused') speechPlayer.resume()
+    else speechPlayer.pause()
+    return
+  }
+  if (!speechPlayer.isSupported()) return ElMessage.warning('当前浏览器不支持讲解播报。')
+  voiceInput.cancel()
+  speechPlayer.play(index, message.content, () => ElMessage.warning('无法播放讲解，请检查设备的语音设置。'))
+}
+function cycleRate() {
+  speechPlayer.setRate(speechRates[(speechRates.indexOf(speech.rate) + 1) % speechRates.length])
+}
 const chatContentRef = ref(null)
 const inputRef = ref(null)
 const chatMessages = reactive([])
@@ -260,6 +335,7 @@ function closeExecution() {
 }
 watch(()=>props.currentSessionId,(sid)=>{
   if (sid === creatingId) return
+  stopVoice()
   clearPhotos()
   graphCache.clearCache()
   sourceMode.value = 'auto'
@@ -272,6 +348,10 @@ watch(()=>props.currentSessionId,(sid)=>{
   loading.value = false
 },{flush:'sync'})
 onUnmounted(() => {
+  stopVoice()
+  document.removeEventListener('visibilitychange', onVisibility)
+  window.removeEventListener('pagehide', stopVoice)
+  window.removeEventListener('beforeunload', stopVoice)
   clearPhotos()
   graphCache.clearCache()
   if (abortController.value && chatMessages.at(-1)?.localEvents) stopGenerating()
@@ -443,6 +523,7 @@ const sendMessage = async (overrideText, opts = {}) => {
   const source = smart ? {source_mode:sourceMode.value} : {}
   const knowledge = personal || props.sessionType === 2
     ? {kb_id:personal ? personalId.value : kbId.value, model_consent:kbConsent.value} : {}
+  stopVoice()
   loading.value = true
   if (!props.currentSessionId) {
     try {
@@ -599,6 +680,7 @@ const sendMessage = async (overrideText, opts = {}) => {
 
 // 对外暴露加载消息的方法
 const loadMessages = (messages) => {
+  stopVoice()
   if (abortController.value && chatMessages.at(-1)?.localEvents) stopGenerating()
   chatMessages.length = 0
   userInput.value = ''
@@ -658,7 +740,8 @@ function restoreLatestGraph() {
 // 暴露方法给父组件
 defineExpose({
   loadMessages,
-  scrollToBottom
+  scrollToBottom,
+  stopVoice
 })
 
 // 监听消息列表变化，自动滚动到底部
@@ -674,9 +757,12 @@ watch(() => chatMessages.length, () => {
 .with-drawer {--graph-height:310px}
 .chat-content {flex:1;min-height:0;overflow:auto}
 .welcome,.message-list,.chat-input-area {width:min(760px,calc(100% - 36px));margin:auto}
-.welcome {padding:clamp(20px,6vh,80px) 0 36px}
+.welcome {padding:clamp(20px,6vh,80px) 0 max(36px,env(safe-area-inset-bottom))}
 .message,.streaming-indicator {display:flex;align-items:center;gap:12px}
 .mode-title {justify-content:space-between;gap:6px}
+.mode-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:inherit}
+.mode-actions {display:flex;align-items:center;gap:5px;flex:none}
+.new-chat {display:none}
 .quota,.collection {color:#775839;font:13px/1.6 "Microsoft YaHei",sans-serif;letter-spacing:0}
 .quota {white-space:nowrap}
 .quota b {font-weight:400}
@@ -703,7 +789,10 @@ watch(() => chatMessages.length, () => {
   .drawer-mask {display:block;position:fixed;inset:0;background:#2b1a1340;z-index:1099}
 }
 .message-actions,.streaming-indicator {margin:10px 0;font-size:13px;color:var(--cinnabar)}
-.copy-button {color:#755736;background:none;border-color:#decbb0}
+.message-actions {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.message-actions button {display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:30px;
+  padding:4px 9px;color:#755736;background:none;border:1px solid #decbb0;border-radius:5px;font:inherit;cursor:pointer}
+.message-actions button:hover {color:var(--cinnabar);border-color:#b38748;background:#faf1e2}
 .chat-input-area {margin:12px auto max(20px,env(safe-area-inset-bottom))}
 
 .typing-indicator {display:flex;align-items:center;gap:4px;padding-top:12px}
@@ -711,14 +800,22 @@ watch(() => chatMessages.length, () => {
 .typing-indicator > span:nth-child(2) {animation-delay:.18s}
 .typing-indicator > span:nth-child(3) {animation-delay:.36s}
 @keyframes pulse {to {opacity:.3;transform:translateY(-4px)}}
+@media(max-width:768px) {
+  .new-chat {display:grid;place-items:center;width:44px;height:44px;color:var(--cinnabar);
+    border:1px solid #d6bd97;border-radius:6px;background:#fffaf0;font-size:20px;cursor:pointer}
+  .quota button {min-height:36px}
+  .message-actions button {min-height:36px}
+}
 @media(max-width:520px){
-  .welcome {padding:8px 0 12px}
+  .welcome {padding:8px 0 max(12px,env(safe-area-inset-bottom))}
   .welcome,.chat-input-area {width:calc(100% - 26px)}
   .quota,.collection {font-size:12px}
   .quota b,.collection span {display:none}
-  .quota button {border:0;border-left:1px solid #c5a16b;border-radius:0;margin-left:5px;padding:0 8px}
+  .quota button {border-radius:18px;margin-left:5px;padding:0 8px}
   .collection {padding:5px 10px}
   .chat-input-area {margin:6px auto max(10px,env(safe-area-inset-bottom))}
-  .assistant-mark {width:25px;height:25px}
+  .message-list {width:calc(100% - 20px)}
+  .ai-message {display:block;margin:18px 0}
+  .assistant-mark {display:block;width:22px;height:22px;margin-bottom:4px}
 }
 </style>

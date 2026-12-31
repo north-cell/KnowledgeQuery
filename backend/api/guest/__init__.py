@@ -15,12 +15,15 @@ from services.agent import RunError, generate_answer
 from services.agent.events import sse, trace_payload
 from services.guest.limiter import GuestLimiter
 from services.chat.images import stream_payload, prepare_image, require_vision
+from services.chat.audio import read_audio, require_asr, transcribe
+from core.llm.audio import asr_enabled
 from services.knowledgebase import knowledge, KnowledgeError
 from core.llm.router import normalize_rewrite_history
 
 router = APIRouter()
 limiter = GuestLimiter(settings.GUEST_DAILY_LIMIT, settings.GUEST_IP_DAILY_LIMIT,
-                       settings.GUEST_VISION_DAILY_LIMIT, settings.GUEST_VISION_IP_DAILY_LIMIT)
+                       settings.GUEST_VISION_DAILY_LIMIT, settings.GUEST_VISION_IP_DAILY_LIMIT,
+                       settings.GUEST_ASR_DAILY_LIMIT, settings.GUEST_ASR_IP_DAILY_LIMIT)
 
 
 class Turn(BaseModel):
@@ -65,6 +68,15 @@ def headers(quota):
             'X-Guest-Reset-At': quota['reset_at'], 'Cache-Control': 'no-store'}
 
 
+def asr_headers(quota):
+    return {'X-Guest-ASR-Limit': str(quota['asr_limit']),
+            'X-Guest-ASR-Remaining': str(quota['asr_remaining']), 'Cache-Control': 'no-store'}
+
+
+def asr_failure(exc, quota):
+    return JSONResponse({'error': {'code': exc.code}}, status_code=exc.status, headers=asr_headers(quota))
+
+
 def exhausted(quota):
     if quota['remaining']:
         return JSONResponse({'error': dict(code='guest_vision_quota_exceeded', **quota,
@@ -78,7 +90,32 @@ def exhausted(quota):
 @router.get('/quota')
 async def get_quota(client=Depends(identity)):
     quota = await limiter.quota(*client)
-    return JSONResponse(dict(quota, vision_enabled=bool(settings.VLM_MODEL.strip())), headers=headers(quota))
+    return JSONResponse(dict(quota, vision_enabled=bool(settings.VLM_MODEL.strip()),
+                             asr_enabled=asr_enabled()), headers={**headers(quota), **asr_headers(quota)})
+
+
+@router.post('/audio/transcribe')
+async def transcribe_guest_recording(request: Request, client=Depends(identity)):
+    try:
+        require_asr()
+        allowed, quota = await limiter.check_asr(*client)
+        if not allowed:
+            return asr_failure(RunError(429, 'guest_asr_quota_exceeded'), quota)
+        audio = await read_audio(request)
+    except RunError as exc:
+        return asr_failure(exc, await limiter.asr_quota(*client))
+
+    charged_day, quota = await limiter.charge_asr(*client)
+    if charged_day is None:
+        return asr_failure(RunError(429, 'guest_asr_quota_exceeded'), quota)
+    try:
+        result = await transcribe(audio)
+    except RunError as exc:
+        return asr_failure(exc, await limiter.refund_asr(*client, charged_day=charged_day))
+    except asyncio.CancelledError:
+        await limiter.refund_asr(*client, charged_day=charged_day)
+        raise
+    return JSONResponse(result, headers=asr_headers(await limiter.asr_quota(*client)))
 
 
 def public_snapshot(preflight=False):

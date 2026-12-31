@@ -34,9 +34,33 @@ async function streamRequest(path, signal, body, guest = false) {
   return response
 }
 
+function audioForm(blob, filename) {
+  const data = new FormData()
+  data.append('audio', blob, filename)
+  return data
+}
+
+export function readAsrQuota(response) {
+  const limit = response?.headers?.['x-guest-asr-limit']
+  const remaining = response?.headers?.['x-guest-asr-remaining']
+  return limit != null && remaining != null
+    ? {asr_limit: Number(limit), asr_remaining: Number(remaining)} : {}
+}
+
 export const guestApi = {
   quota: () => api.get('/chat/guest/quota', {headers:{'X-Guest-Id':guestId.value}}),
   stream: (body, signal) => streamRequest('/chat/guest/stream', signal, body, true),
+  async transcribeAudio(blob, filename, signal) {
+    try {
+      const response = await api.post('/chat/guest/audio/transcribe', audioForm(blob, filename), {
+        signal, headers: {'X-Guest-Id': guestId.value, 'Content-Type': undefined},
+      })
+      return {...response.data, ...readAsrQuota(response)}
+    } catch (error) {
+      error.asrQuota = readAsrQuota(error.response)
+      throw error
+    }
+  },
 }
 
 // 账号相关API
@@ -60,6 +84,10 @@ export const accountApi = {
 
 // 聊天相关API
 export const chatApi = {
+  transcribeAudio: async (blob, filename, signal) =>
+    (await api.post('/chat/audio/transcribe', audioForm(blob, filename), {
+      signal, headers: {'Content-Type': undefined},
+    })).data,
   fetchImageBlob: async id => (await api.get('/chat/images/' + encodeURIComponent(id), {responseType:'blob'})).data,
   // 发送问题（旧方法，保留兼容性）
   sendQuestion: (question) => {

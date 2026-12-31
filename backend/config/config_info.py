@@ -11,6 +11,13 @@ class Settings(BaseSettings):
     VLM_API_KEY: str = ""
     VLM_TIMEOUT: float = 30.0
     VLM_MAX_TOKENS: int = 700
+    ASR_MODEL: str = ""
+    ASR_BASE_URL: str = ""
+    ASR_API_KEY: str = ""
+    ASR_TIMEOUT: float = 20.0
+    ASR_MAX_BYTES: int = 4 * 1024 * 1024
+    GUEST_ASR_DAILY_LIMIT: int = 10
+    GUEST_ASR_IP_DAILY_LIMIT: int = 50
     CHAT_UPLOAD_DIR: str = ""
     GUEST_VISION_DAILY_LIMIT: int = 3
     GUEST_VISION_IP_DAILY_LIMIT: int = 15

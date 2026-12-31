@@ -52,7 +52,8 @@ app.add_middleware(
     allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allow_headers=['Authorization', 'Content-Type', 'X-Guest-Id'],
     expose_headers=['X-Run-ID', 'X-Guest-Remaining', 'X-Guest-Limit', 'X-Guest-Reset-At',
-                    'X-Guest-Vision-Limit', 'X-Guest-Vision-Remaining'],
+                    'X-Guest-Vision-Limit', 'X-Guest-Vision-Remaining',
+                    'X-Guest-ASR-Limit', 'X-Guest-ASR-Remaining'],
 )
 app.add_exception_handler(RunError, run_error)
 app.add_exception_handler(KnowledgeError, run_error)

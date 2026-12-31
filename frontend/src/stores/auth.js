@@ -24,26 +24,46 @@ function readUser() {
 function deviceId() {
   const saved = readStorage('guest_id')
   if (/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(saved)) return saved
-  const id = crypto.randomUUID()
+  const id = newLocalId()
   saveStorage('guest_id', id)
   return id
 }
 
+export function newLocalId() {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+}
 const storedToken = readStorage('token')
 export const token = ref(['null', 'undefined'].includes(storedToken) ? null : storedToken)
 export const user = ref(token.value ? readUser() : null)
 if (!token.value) saveStorage('user', null)
 export const isGuest = computed(() => !token.value)
 export const guestId = ref(deviceId())
-export const guestQuota = ref({limit:10, remaining:null, resetAt:null, vision_limit:3, vision_remaining:null})
+export const guestQuota = ref({limit:10, remaining:null, resetAt:null, vision_limit:3, vision_remaining:null,
+  asr_limit:10, asr_remaining:null, asr_enabled:false})
 
-export function updateQuota({limit, remaining, reset_at, vision_limit, vision_remaining, vision_enabled}) {
+export function updateQuota({limit, remaining, reset_at, vision_limit, vision_remaining, vision_enabled,
+  asr_limit, asr_remaining, asr_enabled}) {
   if (remaining == null || !limit) return
   const previous = guestQuota.value
   guestQuota.value = {limit:Number(limit), remaining:Number(remaining), resetAt:reset_at,
     vision_limit:Number(vision_limit ?? previous.vision_limit),
     vision_remaining:vision_remaining == null ? previous.vision_remaining : Number(vision_remaining),
-    vision_enabled:vision_enabled ?? previous.vision_enabled}
+    vision_enabled:vision_enabled ?? previous.vision_enabled,
+    asr_limit:asr_limit ?? previous.asr_limit,
+    asr_remaining:asr_remaining ?? previous.asr_remaining,
+    asr_enabled:asr_enabled ?? previous.asr_enabled}
+}
+
+export function updateAsrQuota({asr_limit, asr_remaining, asr_enabled} = {}) {
+  guestQuota.value = {...guestQuota.value,
+    asr_limit:asr_limit ?? guestQuota.value.asr_limit,
+    asr_remaining:asr_remaining ?? guestQuota.value.asr_remaining,
+    asr_enabled:asr_enabled ?? guestQuota.value.asr_enabled}
 }
 
 let expiryNotice

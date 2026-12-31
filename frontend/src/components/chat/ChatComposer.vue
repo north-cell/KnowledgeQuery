@@ -4,11 +4,12 @@ import {ElMessage} from 'element-plus'
 import {compressImage, canSend} from '../../utils/imageCompress'
 import {visionErrors} from '../../services/stages'
 import {isGuest, guestQuota} from '../../stores/auth'
-import {Position, CircleClose, Camera} from '@element-plus/icons-vue'
+import {Position, CircleClose, Camera, Microphone} from '@element-plus/icons-vue'
 import {sourceLabels} from '../../services/routing'
 
-const props = defineProps({source:String, smart:Boolean, retry:Boolean, welcome:Boolean, loading:Boolean, bases:Array, fetching:Boolean})
-const emit = defineEmits(['send','stop','select','preview'])
+const props = defineProps({source:String, smart:Boolean, retry:Boolean, welcome:Boolean, loading:Boolean, bases:Array,
+  fetching:Boolean, voice:{type:Object, required:true}})
+const emit = defineEmits(['send','stop','select','preview','voice-start','voice-cancel','voice-finish'])
 const text = defineModel({type:String, required:true})
 const library = defineModel('library')
 const consent = defineModel('consent')
@@ -27,7 +28,10 @@ watch(photo, (blob, _, cleanup) => {
   preview.value = url
   cleanup(() => URL.revokeObjectURL(url))
 }, {immediate:true})
-onBeforeUnmount(() => { disposed = true })
+onBeforeUnmount(() => {
+  disposed = true
+  emit('voice-cancel')
+})
 function available() {
   if (!props.smart || props.loading || compressing.value) return false
   if (guestQuota.value.vision_enabled !== false) return true
@@ -74,10 +78,14 @@ function enter(event) {
     if (canSend(text.value, photo.value, compressing.value)) emit('send')
   }
 }
+
+function timeLabel(seconds) {
+  return `00:${String(seconds).padStart(2, '0')}`
+}
 </script>
 
 <template>
-  <section class="composer" :class="{smart, first:welcome}" @paste="paste" @drop.prevent="drop"
+  <section class="composer" :class="{smart, first:welcome, 'voice-active':voice.phase !== 'idle'}" @paste="paste" @drop.prevent="drop"
     @dragover.prevent="dragging = smart && !loading && !compressing && $event.dataTransfer.types.includes('Files')"
     @dragleave="!$event.currentTarget.contains($event.relatedTarget) && (dragging=false)">
     <div v-if="dragging" class="drop-zone">松开即可上传文物照片</div>
@@ -102,41 +110,59 @@ function enter(event) {
     <el-input v-model="text" ref="input"
       :placeholder="photo ? '可补充问题（如：这是什么朝代的？），留空将自动识别并核验馆藏' : '想了解哪件藏品，或哪段历史？'" :disabled="loading"
       type="textarea" resize="none" :rows="welcome && !smart ? 3 : 2" @keydown.enter.exact="enter"/>
+    <div v-if="voice.phase !== 'idle'" class="voice-bar" :class="{recording:voice.phase === 'recording'}">
+      <i v-if="voice.phase === 'recording'" class="voice-pulse" aria-hidden="true"></i>
+      <div class="voice-status">
+        <div role="status">{{ voice.phase === 'transcribing' ? '正在识别语音…'
+          : voice.phase === 'requesting' ? '正在开启麦克风…' : (voice.preview || '正在聆听…') }}</div>
+        <small v-if="voice.phase === 'recording'">{{timeLabel(voice.seconds)}} / 01:00
+          <span v-if="voice.seconds >= 50"> · 剩 {{60 - voice.seconds}} 秒</span>
+        </small>
+      </div>
+      <button type="button" @click="emit('voice-cancel')">取消</button>
+      <button v-if="voice.phase === 'recording'" type="button" class="voice-done" @click="emit('voice-finish')">完成</button>
+    </div>
     <div class="toolbar">
       <div v-if="smart" class="sources" role="group" aria-label="数据源">
         <button v-for="(label,key) in sourceLabels" :key="key" :disabled="loading"
           :aria-pressed="source === key" @click="emit('select',key)">{{label}}</button>
       </div>
-      <template v-if="smart">
-        <button class="camera" aria-label="拍照/传图识文物" :disabled="loading || compressing" @click="choosePhoto"
-          :title="guestQuota.vision_enabled===false ? visionErrors.vision_unconfigured : '拍照/传图识文物'">
-          <span v-if="compressing">…</span><el-icon v-else><Camera/></el-icon>
+      <div class="thumb-tools">
+        <button type="button" class="tool microphone" aria-label="语音输入" title="语音输入"
+          :disabled="loading || voice.phase !== 'idle'" @click="emit('voice-start')">
+          <el-icon><Microphone/></el-icon>
         </button>
-        <input hidden ref="picker" type="file" accept="image/jpeg,image/png,image/webp" @change="change">
-        <input hidden ref="camera" type="file" accept="image/*" capture="environment" @change="change">
-        <Teleport to="body">
-          <dialog ref="menu" class="photo-menu" aria-label="选择照片来源" @click.self="menu.close()">
-            <button @click="menu.close(); camera.click()">现场拍照识物</button>
-            <button @click="menu.close(); picker.click()">从手机相册选择</button>
-            <button @click="menu.close()">取消</button>
-          </dialog>
-        </Teleport>
-      </template>
-      <button class="submit" v-if="loading" aria-label="终止回答" title="终止回答" @click="emit('stop')">
-        <span>终止回答</span><el-icon><CircleClose/></el-icon>
-      </button>
-      <button class="submit" v-else :disabled="!canSend(text,photo,compressing)" aria-label="发送" title="发送" @click="emit('send')">
-        <span>{{welcome ? '开始提问' : '发送'}}</span><el-icon><Position/></el-icon>
-      </button>
+        <template v-if="smart">
+          <button type="button" class="tool camera" aria-label="拍照/传图识文物" :disabled="loading || compressing" @click="choosePhoto"
+            :title="guestQuota.vision_enabled===false ? visionErrors.vision_unconfigured : '拍照/传图识文物'">
+            <span v-if="compressing">…</span><el-icon v-else><Camera/></el-icon>
+          </button>
+          <input hidden ref="picker" type="file" accept="image/jpeg,image/png,image/webp" @change="change">
+          <input hidden ref="camera" type="file" accept="image/*" capture="environment" @change="change">
+          <Teleport to="body">
+            <dialog ref="menu" class="photo-menu" aria-label="选择照片来源" @click.self="menu.close()">
+              <button @click="menu.close(); camera.click()">现场拍照识物</button>
+              <button @click="menu.close(); picker.click()">从手机相册选择</button>
+              <button @click="menu.close()">取消</button>
+            </dialog>
+          </Teleport>
+        </template>
+        <button class="submit" v-if="loading" aria-label="终止回答" title="终止回答" @click="emit('stop')">
+          <span>终止回答</span><el-icon><CircleClose/></el-icon>
+        </button>
+        <button class="submit" v-else :disabled="!canSend(text,photo,compressing)" aria-label="发送" title="发送" @click="emit('send')">
+          <span>{{welcome ? '开始提问' : '发送'}}</span><el-icon><Position/></el-icon>
+        </button>
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
 .composer {position:relative;display:flex;flex-direction:column;gap:10px;container-type:inline-size;border:1px solid #d6bd97;background:#fffdf8;border-radius:10px;padding:15px 16px;box-shadow:0 8px 28px #713c140a}
-.camera {display:grid;place-items:center;flex:none;width:32px;height:32px;font-size:19px;padding:0;border:1px solid #b38748;border-radius:6px;color:#8f472c}
-.camera:hover {background:#f5ebd4}
-.camera:disabled {opacity:.5}
+.tool {display:grid;place-items:center;flex:none;width:36px;height:36px;font-size:19px;padding:0;border:1px solid #b38748;border-radius:6px;color:#8f472c}
+.tool:hover {background:#f5ebd4}
+.tool:disabled {opacity:.5}
 .photo-menu {margin:auto;width:min(320px,90vw);padding:8px;border:1px solid #c8a060;border-radius:12px;background:#faf6ec}
 .photo-menu::backdrop {background:#2e1c1470}
 .photo-menu button {display:block;width:100%;height:50px;background:transparent;border:none;color:#942e25;font-size:16px}
@@ -150,11 +176,13 @@ function enter(event) {
 .photo-strip .remove {margin-left:auto;width:44px;height:44px;font-size:22px}
 .drop-zone {pointer-events:none;position:absolute;inset:4px;z-index:5;display:grid;place-items:center;border:2px dashed #942e25;box-shadow:0 0 0 2px #c8a060;background:#faf6ecf5;color:#942e25;border-radius:8px}
 .composer:focus-within {border-color:#a65c43}
-.composer:not(.smart,.first) {flex-direction:row;align-items:end}
 :deep(.el-textarea__inner) {box-shadow:none;padding:0;background:transparent;color:#352d24;font-family:inherit;font-size:16px;line-height:1.7}
-.toolbar,.sources,.submit,.private-bar,.private-bar label {display:flex;align-items:center;gap:6px}
+.toolbar,.sources,.submit,.thumb-tools,.private-bar,.private-bar label {display:flex;align-items:center;gap:8px}
 .toolbar {justify-content:flex-end}
-.sources {margin-right:auto;flex-wrap:wrap}
+.thumb-tools {flex:none}
+.sources {min-width:0;margin-right:auto;overflow-x:auto;scrollbar-width:none;white-space:nowrap;flex-wrap:nowrap}
+.sources::-webkit-scrollbar {display:none}
+button:focus-visible {outline:2px solid #942e25;outline-offset:-2px}
 button,select {cursor:pointer;border:1px solid #dcc6a7;color:#705538;background:#fffaf0;font-family:inherit;font-size:13px;white-space:nowrap}
 .sources button {padding:6px 11px;border-radius:18px}
 .sources button[aria-pressed=true],.sources button:hover {background:#f8e8de;border-color:#b46955;color:var(--cinnabar)}
@@ -166,16 +194,30 @@ button:disabled {cursor:default}
 .private-bar a {color:var(--cinnabar)}
 .private-bar label {line-height:1.5}
 .private-bar input {accent-color:var(--cinnabar)}
-@container (max-width:500px) {
-  .smart .submit {width:32px;height:32px;padding:0;font-size:17px}
-  .smart .submit span {display:none}
-  .sources {gap:4px}
-  .sources button {font-size:12px;padding:6px 2px}
-  .toolbar {gap:4px}
+.voice-bar {display:flex;align-items:center;gap:8px;min-height:48px;padding:3px 6px 3px 10px;
+  border:1px solid #d9aa98;border-radius:7px;background:#f8e8de;color:#942e25;font-size:13px}
+.voice-status {flex:1;min-width:0}
+.voice-status div {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.voice-status small {font-variant-numeric:tabular-nums}
+.voice-bar button {width:44px;height:44px;flex:none;border-radius:6px}
+.voice-bar .voice-done {background:#942e25;color:#fffaf0}
+.voice-pulse {width:8px;height:8px;flex:none;border-radius:50%;background:#942e25}
+@media (prefers-reduced-motion:no-preference) {
+  .voice-pulse {animation:listening 1.4s ease-out infinite}
 }
-@container (max-width:320px) {
-  .sources {display:grid;grid-template-columns:1fr 1fr;flex:1}
-  .smart .submit {width:40px;height:40px}
+@keyframes listening {
+  from {box-shadow:0 0 0 0 #942e2580}
+  to {box-shadow:0 0 0 6px #942e2500}
 }
-@media(max-width:520px) {.composer {padding:10px;gap:5px}}
+@media(min-width:641px) {.composer:not(.smart,.first,.voice-active) {flex-direction:row;align-items:end}}
+@media(max-width:640px) {
+  .composer {padding:10px;gap:6px}
+  .toolbar {flex-direction:column;align-items:stretch;gap:6px}
+  .sources {margin-right:0}
+  .sources button {min-height:34px;padding:6px 12px}
+  .thumb-tools {justify-content:flex-end}
+  .tool,.submit {width:44px;height:44px;padding:0;font-size:19px}
+  .submit span {display:none}
+  .private-bar select {font-size:16px}
+}
 </style>

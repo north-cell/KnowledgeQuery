@@ -88,10 +88,12 @@ button:hover .el-icon {transform:translate(2px,-2px)}
 .smart .art {min-height:clamp(150px,24vh,240px);margin-bottom:10px}
 .smart h2 {margin:0}
 @media(max-width:520px){
-  .smart .art {min-height:109px;margin-bottom:6px}
+  .smart .art {min-height:82px;margin-bottom:4px}
   .smart .scope {margin:0;padding:7px 0}
   .smart .examples {margin-top:8px}
-  .smart button {font-size:13px;line-height:1.45;gap:7px;padding:8px 0;min-height:44px}
+  button {min-height:44px}
+  .smart button {font-size:13px;line-height:1.45;gap:7px;padding:8px 0}
+  .smart .photo-entry {padding-inline:14px}
   .smart span {font-size:13px;letter-spacing:1px;padding-right:7px}
   .smart .el-icon {flex:none}
 }

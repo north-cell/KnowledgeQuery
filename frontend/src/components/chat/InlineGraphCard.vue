@@ -80,7 +80,7 @@ onBeforeUnmount(() => close(false))
 </script>
 
 <template>
-  <section v-if="!empty" ref="card" class="inline-graph" aria-label="文物关系图谱">
+  <section v-if="!empty" ref="card" class="inline-graph" :class="{expanded}" aria-label="文物关系图谱">
     <div v-if="archived" class="invite">
       本次对话曾生成文物关系图谱 · 登录后可永久保存并随时回看交互图谱
       <router-link to="/login">立即登录</router-link>
@@ -96,7 +96,7 @@ onBeforeUnmount(() => close(false))
           <template v-else>{{nodes}} 节点 · {{edges ?? 0}} 关系</template>
         </span>
         <template v-if="!expanded && !inDrawer">
-          <button @click="cache.expand(id)">展开图谱 ▾</button>
+          <button aria-label="展开图谱" @click="cache.expand(id)">{{mobile ? '展开' : '展开图谱 ▾'}}</button>
           <button class="explore" @click="explore">全屏</button>
         </template>
         <button v-if="expanded && (!ready || inDrawer)" @click="cache.collapse(id)">收起 ▴</button>
@@ -111,8 +111,8 @@ onBeforeUnmount(() => close(false))
           :asking-disabled="askingDisabled" :interaction-locked="locked" @ask="ask" @select="selection=$event">
           <template #actions>
             <button v-if="mobile" @click="locked=!locked">{{locked ? '解锁拖拽' : '锁定滚动'}}</button>
-            <button class="explore" @click="explore">全屏探索</button>
-            <button @click="cache.collapse(id)">收起 ▴</button>
+            <button class="explore" @click="explore">{{mobile ? '全屏' : '全屏探索'}}</button>
+            <button @click="cache.collapse(id)">{{mobile ? '收起' : '收起 ▴'}}</button>
           </template>
         </GraphResult>
         <div v-else class="skeleton" role="status">正在加载文物关系图谱…</div>
@@ -147,15 +147,17 @@ button:hover,a:hover {text-decoration:underline;text-underline-offset:3px}
 .skeleton {display:grid;place-items:center;height:220px;background:linear-gradient(115deg,#f6ebd6,#fffdf6,#f6ebd6) 0 0/200% 100%;animation:paper 1.6s infinite}
 @keyframes paper {to {background-position:200% 0}}
 @media(prefers-reduced-motion:reduce) {.skeleton {animation:none}}
-.graph-dialog {padding:0;margin:auto;width:96vw;height:92vh;max-width:none;max-height:none;overflow:hidden}
+.graph-dialog {box-sizing:border-box;padding:0;margin:auto;width:96vw;height:92vh;max-width:none;max-height:none;overflow:hidden}
 .graph-dialog[open] {display:flex;flex-direction:column}
 .graph-dialog::backdrop {background:#24180db0}
 .graph-dialog header {margin:0;padding:4px 12px 4px 20px;border-bottom:1px solid #e1cba8}
 .graph-dialog header button {font-size:26px;width:44px;height:44px;line-height:1;margin-left:auto}
 @media(max-width:768px) {
-  .graph-dialog {height:100dvh;width:100vw;border:0;border-radius:0;padding-top:env(safe-area-inset-top)}
+  .graph-dialog {height:100dvh;width:100vw;border:0;border-radius:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
   .inline-graph {padding:10px}
   h3 {font-size:16px}
   header {gap:5px}
+  header button {min-width:44px;min-height:44px}
+  .inline-graph:not(.expanded) header svg {display:none}
 }
 </style>
